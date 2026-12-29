@@ -24,14 +24,16 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Build release APK
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Upload APK artifact
+      - name: Upload APK artifact and mapping
         uses: actions/upload-artifact@v4
         with:
-          name: orbis-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: orbis-release-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -40,8 +42,8 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Orbis Android build ${{ github.run_number }}
           body: |
-            自动构建的 debug APK，下载后直接安装。
+            自动构建的 release APK（R8 压缩、arm64-v8a、orbis 固定签名，可直接覆盖安装）。
             提交：${{ github.sha }}
-          files: app/build/outputs/apk/debug/*.apk
+          files: app/build/outputs/apk/release/*.apk
           prerelease: false
           make_latest: true

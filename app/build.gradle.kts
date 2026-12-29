@@ -18,6 +18,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+
+        ndk {
+            // 只保留 arm64-v8a，其他架构的原生库（Glasmio 的 .so 等）不打进包
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildFeatures {
@@ -44,7 +49,13 @@ android {
             signingConfig = signingConfigs.getByName("orbis")
         }
         release {
-            isMinifyEnabled = false
+            // CI 出包用 release：R8 压缩代码 + 剔除未用资源，签名仍用 orbis，可直接覆盖旧包安装
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("orbis")
         }
     }
@@ -59,8 +70,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.glasmio.scaffold)
+    debugImplementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
