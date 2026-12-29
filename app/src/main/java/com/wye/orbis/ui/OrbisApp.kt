@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -15,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -23,6 +26,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.wye.orbis.OrbisApplication
 import com.wye.orbis.ui.audio.AudioScreen
 import com.wye.orbis.ui.books.BooksScreen
 import com.wye.orbis.ui.components.liquid.OrbisLiquidBottomBar
@@ -35,13 +39,19 @@ import com.wye.orbis.ui.settings.SettingsGroup
 import com.wye.orbis.ui.settings.SettingsGroupScreen
 import com.wye.orbis.ui.settings.SettingsScreen
 import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.video.VideoCategoryScreen
+import com.wye.orbis.ui.video.VideoDetailScreen
+import com.wye.orbis.ui.video.VideoPlayerScreen
 import com.wye.orbis.ui.video.VideoScreen
+import com.wye.orbis.ui.video.VideoSearchScreen
+import com.wye.orbis.ui.video.VideoSettingsScreen
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 
 @Composable
 fun OrbisApp() {
     val navController = rememberNavController()
+    val app = LocalContext.current.applicationContext as OrbisApplication
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentTab = OrbisTab.entries.firstOrNull { it.route == currentRoute }
@@ -85,7 +95,22 @@ fun OrbisApp() {
                 }
                 composable(OrbisTab.Books.route) { BooksScreen(barLink = barLink) }
                 composable(OrbisTab.Audio.route) { AudioScreen(barLink = barLink) }
-                composable(OrbisTab.Video.route) { VideoScreen(barLink = barLink) }
+                composable(OrbisTab.Video.route) {
+                    VideoScreen(
+                        barLink = barLink,
+                        onOpenDetail = { mediaType, tmdbId ->
+                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        },
+                        onOpenCategory = { category ->
+                            navController.navigate(Routes.videoCategory(category))
+                        },
+                        onOpenSettings = { navController.navigate(Routes.VIDEO_SETTINGS) },
+                        onPlay = { request ->
+                            app.container.pendingPlayback = request
+                            navController.navigate(Routes.VIDEO_PLAYER)
+                        },
+                    )
+                }
 
                 composable(Routes.SEARCH) {
                     SearchScreen(onBack = { navController.popBackStack() })
@@ -107,6 +132,69 @@ fun OrbisApp() {
                         group = group,
                         onBack = { navController.popBackStack() },
                     )
+                }
+
+                // 影库子页面：详情 / 分类网格 / 搜索 / 数据源设置 / 播放（都走整页跳转，底栏自动隐藏）
+                composable(
+                    route = Routes.VIDEO_DETAIL,
+                    arguments = listOf(
+                        navArgument(Routes.ARG_MEDIA_TYPE) { type = NavType.StringType },
+                        navArgument(Routes.ARG_TMDB_ID) { type = NavType.IntType },
+                    ),
+                    enterTransition = {
+                        scaleIn(
+                            initialScale = 0.92f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                    },
+                    exitTransition = { fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    popEnterTransition = { fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    popExitTransition = {
+                        scaleOut(
+                            targetScale = 0.94f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                    },
+                ) {
+                    VideoDetailScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSearch = { navController.navigate(Routes.VIDEO_SEARCH) { launchSingleTop = true } },
+                        onPlay = { request ->
+                            app.container.pendingPlayback = request
+                            navController.navigate(Routes.VIDEO_PLAYER)
+                        },
+                    )
+                }
+                composable(
+                    route = Routes.VIDEO_CATEGORY,
+                    arguments = listOf(navArgument(Routes.ARG_CATEGORY_KEY) { type = NavType.StringType }),
+                ) {
+                    VideoCategoryScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenDetail = { mediaType, tmdbId ->
+                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        },
+                    )
+                }
+                composable(Routes.VIDEO_SEARCH) {
+                    VideoSearchScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenDetail = { mediaType, tmdbId ->
+                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        },
+                    )
+                }
+                composable(Routes.VIDEO_SETTINGS) {
+                    VideoSettingsScreen(onBack = { navController.popBackStack() })
+                }
+                composable(Routes.VIDEO_PLAYER) {
+                    VideoPlayerScreen(onBack = { navController.popBackStack() })
                 }
             }
         },

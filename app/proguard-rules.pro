@@ -10,4 +10,18 @@
 -keep interface com.nevoit.sfcompose.** { *; }
 
 # 保留注解与泛型签名，Compose / Navigation 运行时依赖
--keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,Exceptions
+
+# 影库：Gson 反射序列化的模型 / DataStore 里存的进度、收藏 / Retrofit 接口
+-keep class com.wye.orbis.data.video.** { *; }
+-keep class com.wye.orbis.OrbisApplication { *; }
+-keep class com.wye.orbis.AppContainer { *; }
+
+# ViewModel 由默认 Factory 反射构造
+-keep class com.wye.orbis.ui.video.*ViewModel { <init>(...); }
+
+# Gson TypeToken 匿名子类 & Retrofit 动态代理
+-keep class * extends com.google.gson.reflect.TypeToken { *; }
+-keep interface com.wye.orbis.data.video.TmdbApi { *; }
+-dontwarn okhttp3.**, okio.**, retrofit2.**, org.conscrypt.**, org.bouncycastle.**, org.openjsse.**
+-dontwarn javax.annotation.**, kotlinx.coroutines.**

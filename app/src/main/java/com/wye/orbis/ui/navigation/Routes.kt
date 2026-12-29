@@ -1,5 +1,8 @@
 package com.wye.orbis.ui.navigation
 
+import com.wye.orbis.data.video.MediaType
+import com.wye.orbis.data.video.VideoCategory
+
 /** 非一级 Tab 的路由 */
 object Routes {
     const val SEARCH = "search"
@@ -8,4 +11,20 @@ object Routes {
     const val SETTINGS_GROUP = "settings/group/{$ARG_GROUP_ID}"
 
     fun settingsGroup(groupId: String): String = "settings/group/$groupId"
+
+    /* ------------------------------ 影库子页面 ------------------------------ */
+
+    const val ARG_MEDIA_TYPE = "mediaType"
+    const val ARG_TMDB_ID = "tmdbId"
+    const val ARG_CATEGORY_KEY = "categoryKey"
+
+    const val VIDEO_DETAIL = "video/detail/{$ARG_MEDIA_TYPE}/{$ARG_TMDB_ID}"
+    const val VIDEO_CATEGORY = "video/category/{$ARG_CATEGORY_KEY}"
+    const val VIDEO_SEARCH = "video/search"
+    const val VIDEO_SETTINGS = "video/settings"
+    const val VIDEO_PLAYER = "video/player"
+
+    fun videoDetail(mediaType: MediaType, tmdbId: Int): String = "video/detail/${mediaType.key}/$tmdbId"
+
+    fun videoCategory(category: VideoCategory): String = "video/category/${category.key}"
 }
