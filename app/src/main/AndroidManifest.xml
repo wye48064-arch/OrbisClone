@@ -24,6 +24,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 崩溃日志页：独立进程，主进程崩溃退出后仍能显示堆栈 -->
+        <activity
+            android:name=".CrashActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
     </application>
 
 </manifest>
