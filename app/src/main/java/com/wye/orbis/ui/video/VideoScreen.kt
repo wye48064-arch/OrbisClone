@@ -51,8 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -519,9 +522,22 @@ private fun HeroCarousel(
                         .fillMaxHeight()
                         .graphicsLayer {
                             translationX = -pageOffset * pageWidthPx * 0.3f
+                            compositingStrategy = CompositingStrategy.Offscreen
                         }
-                        .background(Color(0xFF0B0B0C)),
+                        .drawWithContent {
+                            drawContent()
+                            // 背景图底部淡出，露出底层连续氛围背景，避免 0.85 终点与下层衔接出横线
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Black,
+                                    0.82f to Color.Black,
+                                    1f to Color.Transparent,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
                 ) {
+                    Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0C)))
                     if (!backdropUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = ImageRequest.Builder(LocalContext.current).data(backdropUrl).crossfade(200).build(),

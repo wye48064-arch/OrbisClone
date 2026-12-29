@@ -46,11 +46,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -388,7 +385,6 @@ fun VideoDetailScreen(
     val context = LocalContext.current
 
     val sharpUrl = imageUrl(state.imageBase, "w1280", detail?.backdropPath ?: detail?.posterPath)
-    val blurUrl = imageUrl(state.imageBase, "w780", detail?.backdropPath ?: detail?.posterPath)
     val logoUrl = imageUrl(state.imageBase, "w500", detail?.logoPath)
     val ambientUrl = imageUrl(state.imageBase, "w300", detail?.backdropPath ?: detail?.posterPath)
 
@@ -402,66 +398,30 @@ fun VideoDetailScreen(
         animationSpec = tween(durationMillis = 650),
         label = "detailAmbient",
     )
-    val ambientDeep = lerp(ambientColor, PureBlack, 0.55f)
+    val heroFrac = (heroHeight / screenHeight).coerceIn(0.25f, 0.75f)
+    val fadeMidFrac = (heroFrac + 0.14f).coerceAtMost(0.88f)
+    val fadeDeepFrac = (heroFrac + 0.30f).coerceAtMost(0.95f)
+    val pageBackground = remember(ambientColor, heroFrac, fadeMidFrac, fadeDeepFrac) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0f to ambientColor,
+                heroFrac to ambientColor,
+                fadeMidFrac to lerp(ambientColor, PureBlack, 0.28f),
+                fadeDeepFrac to lerp(ambientColor, PureBlack, 0.72f),
+                1f to PureBlack,
+            ),
+        )
+    }
 
     GlasmioBackdropHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
+            // 整页只有这一个连续氛围背景：顶部主色一路渐变到底部纯黑，不再叠加分段模糊层
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(PureBlack)
-                    .drawBehind {
-                        // 全页氛围底：顶部到 Hero 结束保持氛围主色，之后由氛围色 -> 深氛围色 -> 纯黑
-                        val heroFrac = (heroHeight.toPx() / size.height).coerceIn(0.25f, 0.75f)
-                        val holdFrac = (heroFrac + 0.06f).coerceAtMost(0.85f)
-                        val deepFrac = (holdFrac + 0.20f).coerceAtMost(0.97f)
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0f to ambientColor,
-                                    holdFrac to ambientColor,
-                                    deepFrac to ambientDeep,
-                                    1f to PureBlack,
-                                ),
-                                startY = 0f,
-                                endY = size.height,
-                            ),
-                        )
-                    },
+                    .background(pageBackground),
             ) {
-                // 背景主色氛围模糊层：整幅背景图放大 + 高斯模糊，随滚动做轻视差
-                if (blurUrl != null && detail != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current).data(blurUrl).crossfade(260).build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(heroHeight + 140.dp)
-                            .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                            .graphicsLayer {
-                                alpha = 0.42f
-                                scaleX = 1.3f
-                                scaleY = 1.3f
-                                translationY = scrollState.value * 0.25f
-                            },
-                    )
-                    Box(
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(heroHeight + 140.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.50f to ambientColor.copy(alpha = 0.35f),
-                                    1f to ambientColor,
-                                ),
-                            ),
-                    )
-                }
                 when {
                     state.loading && detail == null -> LoadingCenter()
                     detail == null -> ErrorCenter(
