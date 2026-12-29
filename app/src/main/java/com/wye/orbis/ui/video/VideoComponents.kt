@@ -149,6 +149,7 @@ fun RemoteImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
     corner: Dp = 0.dp,
     backgroundColor: Color = SurfaceElevated,
 ) {
@@ -158,6 +159,7 @@ fun RemoteImage(
                 model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(200).build(),
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                alignment = alignment,
                 modifier = Modifier.fillMaxSize(),
             )
         }

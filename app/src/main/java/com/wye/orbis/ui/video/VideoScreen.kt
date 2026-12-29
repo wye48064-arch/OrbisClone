@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,6 +58,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -202,7 +204,7 @@ fun VideoScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val screenHeight = configuration.screenHeightDp.dp
-    val heroHeight: Dp = (screenHeight * 0.55f).coerceAtLeast(380.dp)
+    val heroHeight: Dp = screenHeight * 0.55f
     val heroStop = (heroHeight / screenHeight).coerceIn(0.50f, 0.68f)
 
     DisposableEffect(barLink, listState) {
@@ -491,30 +493,35 @@ private fun HeroCarousel(
         }
     }
 
-    Box(Modifier.fillMaxWidth().height(heroHeight)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(heroHeight)) {
+        val pageWidth = maxWidth
+        val pageWidthPx = with(LocalDensity.current) { pageWidth.toPx() }
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             val hero = heroes[page]
-            val distance = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                .absoluteValue.coerceIn(0f, 1f)
+            // 页面相对视口中心的偏移：下一页方向为正，用于背景同向视差
+            val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        // 滑动淡入 + 轻微缩放
-                        alpha = 1f - 0.55f * distance
-                        scaleX = 1.02f - 0.02f * distance
-                        scaleY = 1.02f - 0.02f * distance
-                    }
+                    .clipToBounds()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onOpenDetail(hero.brief.mediaType, hero.brief.tmdbId) },
             ) {
+                // 仅背景图做视差：宽度放大到 1.3 倍防露边，前景 logo/评分/简介全速跟随分页器
                 RemoteImage(
                     url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath),
                     contentDescription = hero.brief.title,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .width(pageWidth * 1.3f)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            translationX = -pageOffset * pageWidthPx * 0.3f
+                        },
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     backgroundColor = Color(0xFF0B0B0C),
                 )
                 // 顶部状态栏压暗
@@ -532,10 +539,10 @@ private fun HeroCarousel(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
                             0.40f to Color.Transparent,
-                            0.56f to ambientColor.copy(alpha = 0.30f),
-                            0.70f to ambientColor.copy(alpha = 0.72f),
-                            0.84f to ambientColor.copy(alpha = 0.94f),
-                            1f to ambientColor,
+                            0.56f to ambientColor.copy(alpha = 0.28f),
+                            0.70f to ambientColor.copy(alpha = 0.60f),
+                            0.84f to ambientColor.copy(alpha = 0.78f),
+                            1f to ambientColor.copy(alpha = 0.85f),
                         ),
                     ),
                 )
