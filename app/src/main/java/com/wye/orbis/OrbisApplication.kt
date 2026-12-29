@@ -2,6 +2,9 @@ package com.wye.orbis
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.os.Process
+import android.util.Log
 import com.wye.orbis.data.video.NoOpVideoSourceResolver
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.VideoLibraryStore
@@ -12,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class OrbisApplication : Application() {
@@ -20,7 +24,67 @@ class OrbisApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        // 崩溃展示页跑在 :crash 独立进程，这个进程里不做任何初始化
+        if (currentProcessName()?.endsWith(":crash") == true) return
+
+        installCrashHandler()
+        try {
+            container = AppContainer(this)
+        } catch (t: Throwable) {
+            showCrashAndExit(t)
+        }
+    }
+
+    private fun installCrashHandler() {
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            saveCrashLog(throwable)
+            launchCrashScreen(throwable)
+            Process.killProcess(Process.myPid())
+            kotlin.system.exitProcess(10)
+        }
+    }
+
+    private fun showCrashAndExit(t: Throwable) {
+        saveCrashLog(t)
+        launchCrashScreen(t)
+        try {
+            Thread.sleep(800)
+        } catch (_: InterruptedException) {
+        }
+        Process.killProcess(Process.myPid())
+    }
+
+    private fun saveCrashLog(t: Throwable) {
+        try {
+            File(filesDir, "crash_last.txt").writeText(Log.getStackTraceString(t))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun launchCrashScreen(t: Throwable) {
+        try {
+            val intent = Intent(this, CrashActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+                )
+                putExtra(CrashActivity.EXTRA_STACK, Log.getStackTraceString(t))
+            }
+            startActivity(intent)
+            Thread.sleep(500)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun currentProcessName(): String? = try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            null
+        }
+    } catch (_: Throwable) {
+        null
     }
 }
 
