@@ -26,11 +26,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,9 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +56,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -69,6 +68,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -248,7 +248,9 @@ fun VideoScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val screenHeight = configuration.screenHeightDp.dp
-    val heroHeight: Dp = (screenHeight * 0.55f).coerceAtLeast(380.dp)
+    val heroHeight: Dp = screenHeight * 0.55f
+    // 记录页面实际高度（px），用于让 Hero 底部氛围渐变精确落在整页氛围背景的对应高度上，拼接处无色差
+    var pageHeightPx by remember { mutableStateOf(0) }
 
     DisposableEffect(barLink, listState) {
         barLink.activeScrollState = listState
@@ -285,6 +287,7 @@ fun VideoScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(PureBlack)
+                    .onSizeChanged { pageHeightPx = it.height }
                     .drawBehind {
                         // 整页唯一一层连续氛围背景：主色随滑动进度实时混合，从顶部一路渐变到屏幕底部纯黑
                         val ambient = heroAmbientColorAt(heroPagerState, state.heroes, heroAmbientByKey)
@@ -295,15 +298,6 @@ fun VideoScreen(
                     state.loading && state.sections.isEmpty() -> LoadingCenter()
                     state.error != null && state.sections.isEmpty() -> ErrorCenter(state.error.orEmpty(), onRetry = vm::load)
                     else -> {
-                        if (state.heroes.isNotEmpty()) {
-                            HeroParallaxBackground(
-                                heroes = state.heroes,
-                                imageBase = state.imageBase,
-                                pagerState = heroPagerState,
-                                heroHeight = heroHeight,
-                                listState = listState,
-                            )
-                        }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
@@ -317,6 +311,8 @@ fun VideoScreen(
                                     heroes = state.heroes,
                                     imageBase = state.imageBase,
                                     heroHeight = heroHeight,
+                                    pageHeightPx = pageHeightPx,
+                                    heroAmbientByKey = heroAmbientByKey,
                                     pagerState = heroPagerState,
                                     pageScrollInProgress = listState.isScrollInProgress,
                                     onOpenDetail = onOpenDetail,
@@ -542,139 +538,13 @@ private fun heroAmbientColorAt(
     return lerp(fromColor, toColor, fraction)
 }
 
-/** Hero 背景图向下延伸到「继续观看」区下方的额外高度，底部渐变遮罩融进整页氛围背景 */
-private val HeroBgExtraHeight = 300.dp
-
-/**
- * Hero 视差背景层：独立于前景分页器绘制在页面底部，高度延伸到继续观看区下方；
- * 滑动时背景按「页面滑动距离 × 0.3」同方向平移（宽度放大到屏宽 1.3 倍防露边），
- * 与全速横移的前景形成视差；底部用 DstIn 渐变遮罩渐隐为透明，透出连续氛围渐变。
- */
-@Composable
-private fun HeroParallaxBackground(
-    heroes: List<HeroItem>,
-    imageBase: String,
-    pagerState: PagerState,
-    heroHeight: Dp,
-    listState: LazyListState,
-) {
-    if (heroes.isEmpty()) return
-    val bgHeight = heroHeight + HeroBgExtraHeight
-    val density = LocalDensity.current
-    val heroHeightPx = with(density) { heroHeight.toPx() }
-    val maxIndex = heroes.lastIndex
-    val fadeStart = ((heroHeight / bgHeight) + 0.03f).coerceIn(0.55f, 0.85f)
-
-    val lowerIndex by remember(heroes) {
-        derivedStateOf {
-            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                .coerceIn(0f, maxIndex.toFloat())
-            pos.toInt().coerceIn(0, maxIndex)
-        }
-    }
-    val upperIndex by remember(heroes) {
-        derivedStateOf {
-            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                .coerceIn(0f, maxIndex.toFloat())
-            (pos.toInt() + 1).coerceIn(0, maxIndex)
-        }
-    }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(bgHeight)
-            .graphicsLayer {
-                // 纵向跟随首页列表一起滚动，滚过 Hero 时渐隐，避免停在下方分区内容后面影响可读性
-                val scroll = if (listState.firstVisibleItemIndex == 0) {
-                    listState.firstVisibleItemScrollOffset.toFloat()
-                } else {
-                    heroHeightPx
-                }
-                translationY = -scroll
-                val fadeFrom = heroHeightPx * 0.55f
-                alpha = (1f - ((scroll - fadeFrom) / (heroHeightPx - fadeFrom).coerceAtLeast(1f)))
-                    .coerceIn(0f, 1f)
-            }
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = heroFadeMaskBrush(fadeStart),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
-    ) {
-        val layerWidth = maxWidth * 1.3f
-        val widthPx = constraints.maxWidth.toFloat()
-        // 当前页（下层）不透明铺底、目标页（上层）按进度淡入；按页面 key 复用同一条图片节点，
-        // 越过整页边界时不会重新创建 AsyncImage/请求，避免吸附瞬间闪黑。
-        // 两层均按「滑动距离 × 0.3」同向平移：左移最多 0.3 屏宽，1.3 倍宽刚好不露边。
-        val pages = if (upperIndex != lowerIndex) listOf(lowerIndex, upperIndex) else listOf(lowerIndex)
-        pages.forEach { index ->
-            val isUpper = index != lowerIndex
-            key(heroAmbientKey(heroes[index])) {
-                HeroBgImage(
-                    hero = heroes[index],
-                    imageBase = imageBase,
-                    modifier = Modifier
-                        .width(layerWidth)
-                        .height(bgHeight)
-                        .graphicsLayer {
-                            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                .coerceIn(0f, maxIndex.toFloat())
-                            translationX = (index - pos) * widthPx * 0.3f
-                            alpha = if (isUpper) {
-                                (pos - pos.toInt()).coerceIn(0f, 1f)
-                            } else {
-                                1f
-                            }
-                        },
-                )
-            }
-        }
-        // 继续观看 / 分区所在的图片下半段轻压暗，保证白字可读；底边随遮罩一起渐隐，不留边线
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.56f to Color.Transparent,
-                        0.72f to Color.Black.copy(alpha = 0.18f),
-                        0.88f to Color.Black.copy(alpha = 0.36f),
-                        1f to Color.Black.copy(alpha = 0.48f),
-                    ),
-                ),
-        )
-    }
-}
-
-@Composable
-private fun HeroBgImage(
-    hero: HeroItem,
-    imageBase: String,
-    modifier: Modifier,
-) {
-    Box(modifier.background(Color(0xFF0B0B0C))) {
-        val url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
-        if (!url.isNullOrBlank()) {
-            // 不使用 Coil 自带 crossfade：换页时的渐隐由视差层的上层 alpha 统一处理，避免吸附瞬间叠出旧图残影
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(url).build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
-
 @Composable
 private fun HeroCarousel(
     heroes: List<HeroItem>,
     imageBase: String,
     heroHeight: Dp,
+    pageHeightPx: Int,
+    heroAmbientByKey: Map<String, Color>,
     pagerState: PagerState,
     pageScrollInProgress: Boolean,
     onOpenDetail: (MediaType, Int) -> Unit,
@@ -705,12 +575,12 @@ private fun HeroCarousel(
         }
     }
 
-    // 预加载当前页与前后相邻页的视差背景图（w1280，尺寸与背景层 1.3 倍屏宽 × 延伸高度一致），
+    // 预加载当前页与前后相邻页的 Hero 背景图（w1280，尺寸与 1.3 倍屏宽 × Hero 高度一致），
     // 快速连滑 / 自动轮播时下一页已就绪不白闪
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
     val targetWidth = with(density) { (screenWidthDp * 1.3f).roundToPx() }.coerceAtLeast(1)
-    val targetHeight = with(density) { (heroHeight + HeroBgExtraHeight).roundToPx() }.coerceAtLeast(1)
+    val targetHeight = with(density) { heroHeight.roundToPx() }.coerceAtLeast(1)
     LaunchedEffect(heroes, imageBase, pagerState.currentPage, targetWidth, targetHeight) {
         val count = heroes.size
         if (count == 0) return@LaunchedEffect
@@ -777,16 +647,76 @@ private fun HeroCarousel(
             ),
         ) { page ->
             val hero = heroes[page]
-            Box(
+            val heroFraction = if (pageHeightPx > 0) {
+                with(density) { heroHeight.toPx() } / pageHeightPx.toFloat()
+            } else {
+                0.55f
+            }
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onOpenDetail(hero.brief.mediaType, hero.brief.tmdbId) },
             ) {
-                // 前景页只放 logo / 评分行 / 简介（整页随 Pager 全速横移）；
-                // 背景图由后方 HeroParallaxBackground 以 0.3 倍速视差绘制，底部遮罩渐隐进整页氛围背景
+                val pageWidthPx = constraints.maxWidth.toFloat()
+                // 背景图：1.3 倍屏宽（requiredWidth 不受父约束截断，超出部分由页面 clipToBounds 裁掉）防止视差移动露边；
+                // Crop + TopCenter 保住横版 backdrop 的人物上中部；只有背景图带视差 graphicsLayer，
+                // 全程 alpha=1、不做缩放或淡入，前景文字层完全不动额外位移
+                Box(
+                    modifier = Modifier
+                        .requiredWidth(maxWidth * 1.3f)
+                        .fillMaxHeight()
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            // 背景净位移 = 页面滑动距离 × 0.3（同向）：页面自身已随 Pager 移动 (page-pos)*屏宽，
+                            // 这里反向补 0.7 倍，使背景只走了 0.3 倍距离，形成视差
+                            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                            translationX = 0.7f * (pos - page) * pageWidthPx
+                        }
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            // 仅底部一小段平滑收透明，消除图片底边与整页氛围背景之间的硬边；
+                            // 不压暗画面主体，避免下半截糊成色块
+                            drawRect(
+                                brush = heroFadeMaskBrush(0.92f),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                ) {
+                    val bgUrl = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
+                    Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0C))) {
+                        if (!bgUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(bgUrl).build(),
+                                contentDescription = hero.brief.title,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+                // 底部氛围渐变：颜色实时取自整页氛围背景在 Hero 底边的颜色，滑动中两页氛围混合时也无色差；
+                // 终点 alpha 0.85，保留画面纹理不糊成纯色块；底部由图片遮罩收口，与整页背景无缝
+                Box(
+                    Modifier.fillMaxSize().drawBehind {
+                        val ambient = heroAmbientColorAt(pagerState, heroes, heroAmbientByKey)
+                        val bottomAmbient = lerp(ambient, PureBlack, heroFraction.pow(1.35f))
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.62f to Color.Transparent,
+                                0.80f to bottomAmbient.copy(alpha = 0.28f),
+                                0.92f to bottomAmbient.copy(alpha = 0.68f),
+                                1f to bottomAmbient.copy(alpha = 0.85f),
+                            ),
+                        )
+                    },
+                )
                 // 顶部状态栏压暗
                 Box(
                     Modifier.fillMaxSize().background(
@@ -801,9 +731,9 @@ private fun HeroCarousel(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
-                            0.46f to Color.Transparent,
-                            0.70f to Color.Black.copy(alpha = 0.26f),
-                            0.88f to Color.Black.copy(alpha = 0.12f),
+                            0.50f to Color.Transparent,
+                            0.72f to Color.Black.copy(alpha = 0.20f),
+                            0.90f to Color.Black.copy(alpha = 0.08f),
                             1f to Color.Transparent,
                         ),
                     ),
