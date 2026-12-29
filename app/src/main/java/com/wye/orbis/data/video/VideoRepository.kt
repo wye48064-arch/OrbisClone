@@ -91,7 +91,7 @@ class VideoRepository(
             VideoCategory.MoviePopular -> api.moviePopular(page = page, apiKey = key, authorization = auth)
             VideoCategory.TvPopular -> api.tvPopular(page = page, apiKey = key, authorization = auth)
             VideoCategory.MovieTopRated -> api.movieTopRated(page = page, apiKey = key, authorization = auth)
-            VideoCategory.ChineseMovie -> api.discoverMovie(page = page, apiKey = key, authorization = auth)
+            VideoCategory.ChineseMovie -> api.discoverMovie(originalLanguage = "zh", page = page, apiKey = key, authorization = auth)
         }
     }
 
@@ -149,6 +149,18 @@ class VideoRepository(
             )
         }
         val genres = d.genres.orEmpty().mapNotNull { it.name?.trim()?.takeIf { name -> name.isNotEmpty() } }
+        val cast = d.credits?.cast.orEmpty().mapNotNull { c ->
+            val name = c.name?.trim().orEmpty()
+            if (name.isEmpty()) null else VideoCast(
+                name = name,
+                character = c.character?.trim().orEmpty(),
+                profilePath = c.profilePath?.takeIf { it.isNotBlank() },
+            )
+        }.take(20)
+        val similar = d.similar?.results.orEmpty().mapNotNull { mapItem(it, mediaType.key) }
+            .filter { it.tmdbId != id }
+            .distinctBy { it.mediaType to it.tmdbId }
+            .take(12)
         return VideoDetail(
             mediaType = mediaType,
             tmdbId = id,
@@ -166,6 +178,9 @@ class VideoRepository(
             seasons = seasons,
             numberOfEpisodes = d.numberOfEpisodes,
             fromSeed = false,
+            imdbId = d.imdbId?.takeIf { it.isNotBlank() } ?: d.externalIds?.imdbId?.takeIf { it.isNotBlank() },
+            cast = cast,
+            similar = similar,
         )
     }
 
@@ -267,20 +282,82 @@ class VideoRepository(
 
     /* ------------------------------ 分类 / 搜索 ------------------------------ */
 
-    suspend fun fetchCategoryPage(category: VideoCategory, page: Int): VideoPage {
+    /**
+     * 分类页分页数据。
+     * 未加筛选时保持原接口（trending / popular / top_rated / discover 华语）；
+     * 带类型 / 年份 / 排序筛选（或华语电影）时走 TMDB discover（movie 或 tv）。
+     */
+    suspend fun fetchCategoryPage(
+        category: VideoCategory,
+        page: Int,
+        genreId: Int? = null,
+        year: Int? = null,
+        sort: VideoSort? = null,
+    ): VideoPage {
         val config = currentConfig()
         val api = apiFor(config)
-        val response = runCatching { requestCategory(api, config, category, page) }
-            .onFailure { Log.w(TAG, "category ${category.key} p$page failed: ${it.message}") }
-            .getOrNull()
+        val key = apiKeyParam(config)
+        val auth = authHeader(config)
+        val useDiscover = category == VideoCategory.ChineseMovie || genreId != null || year != null || sort != null
+        val response = runCatching {
+            if (useDiscover) {
+                val isTv = category == VideoCategory.TvPopular
+                val sortBy = (sort ?: defaultSortFor(category)).tmdbSort(isTv)
+                val voteFloor = if (sortBy.startsWith("vote_average")) 100 else null
+                if (isTv) {
+                    api.discoverTv(
+                        withGenres = genreId,
+                        year = year,
+                        sortBy = sortBy,
+                        voteCountGte = voteFloor,
+                        page = page,
+                        apiKey = key,
+                        authorization = auth,
+                    )
+                } else {
+                    api.discoverMovie(
+                        originalLanguage = if (category == VideoCategory.ChineseMovie) "zh" else null,
+                        withGenres = genreId,
+                        year = year,
+                        sortBy = sortBy,
+                        voteCountGte = voteFloor,
+                        page = page,
+                        apiKey = key,
+                        authorization = auth,
+                    )
+                }
+            } else {
+                requestCategory(api, config, category, page)
+            }
+        }.onFailure { Log.w(TAG, "category ${category.key} p$page failed: ${it.message}") }.getOrNull()
         val defaultType = defaultMediaType(category)
         val items = response?.results.orEmpty().mapNotNull { mapItem(it, defaultType) }
         if (items.isEmpty() && page == 1) {
-            val seed = seedCategoryItems(category)
+            val base = seedCategoryItems(category)
+            val seed = applySeedFilters(base, genreId, year, sort).ifEmpty { base }
             return VideoPage(items = seed, page = 1, totalPages = 1, fromSeed = seed.isNotEmpty())
         }
         val totalPages = (response?.totalPages ?: 1).coerceAtLeast(1)
         return VideoPage(items = items, page = page, totalPages = totalPages, fromSeed = false)
+    }
+
+    /** 种子兜底时也能响应类型 / 年份 / 排序筛选 */
+    private fun applySeedFilters(
+        source: List<VideoBrief>,
+        genreId: Int?,
+        year: Int?,
+        sort: VideoSort?,
+    ): List<VideoBrief> {
+        var list = source
+        if (genreId != null) list = list.filter { it.genreIds.contains(genreId) }
+        if (year != null) list = list.filter { it.year == year.toString() }
+        list = when (sort) {
+            VideoSort.Rating -> list.sortedByDescending { it.score ?: 0.0 }
+            VideoSort.Newest -> list.sortedByDescending { it.year }
+            VideoSort.Popular -> list
+            null -> list
+        }
+        return list
     }
 
     suspend fun search(query: String): List<VideoBrief> {

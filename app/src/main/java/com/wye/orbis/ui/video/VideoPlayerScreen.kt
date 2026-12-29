@@ -178,7 +178,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(sourceResolved = true) }
                 return@launch
             }
-            val saved = if (resume) {
+            val saved = if (resume && !request.fromStart) {
                 runCatching {
                     store.progressList.first().firstOrNull { progress ->
                         progress.mediaType == request.mediaType.key &&

@@ -21,6 +21,7 @@ object Routes {
     const val VIDEO_DETAIL = "video/detail/{$ARG_MEDIA_TYPE}/{$ARG_TMDB_ID}"
     const val VIDEO_CATEGORY = "video/category/{$ARG_CATEGORY_KEY}"
     const val VIDEO_SEARCH = "video/search"
+    const val VIDEO_FAVORITES = "video/favorites"
     const val VIDEO_SETTINGS = "video/settings"
     const val VIDEO_PLAYER = "video/player"
 

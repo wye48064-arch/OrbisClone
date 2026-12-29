@@ -48,8 +48,23 @@ interface TmdbApi {
 
     @GET("discover/movie")
     suspend fun discoverMovie(
-        @Query("with_original_language") originalLanguage: String = "zh",
+        @Query("with_original_language") originalLanguage: String? = null,
+        @Query("with_genres") withGenres: Int? = null,
+        @Query("primary_release_year") year: Int? = null,
         @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("vote_count.gte") voteCountGte: Int? = null,
+        @Query("language") language: String = "zh-CN",
+        @Query("page") page: Int = 1,
+        @Query("api_key") apiKey: String? = null,
+        @Header("Authorization") authorization: String? = null,
+    ): TmdbListResponse
+
+    @GET("discover/tv")
+    suspend fun discoverTv(
+        @Query("with_genres") withGenres: Int? = null,
+        @Query("first_air_date_year") year: Int? = null,
+        @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("language") language: String = "zh-CN",
         @Query("page") page: Int = 1,
         @Query("api_key") apiKey: String? = null,
@@ -70,7 +85,7 @@ interface TmdbApi {
     suspend fun movieDetail(
         @Path("id") id: Int,
         @Query("language") language: String = "zh-CN",
-        @Query("append_to_response") appendToResponse: String = "images,release_dates,credits",
+        @Query("append_to_response") appendToResponse: String = "images,release_dates,credits,similar",
         @Query("include_image_language") includeImageLanguage: String = "zh,en,null",
         @Query("api_key") apiKey: String? = null,
         @Header("Authorization") authorization: String? = null,
@@ -80,7 +95,7 @@ interface TmdbApi {
     suspend fun tvDetail(
         @Path("id") id: Int,
         @Query("language") language: String = "zh-CN",
-        @Query("append_to_response") appendToResponse: String = "images,content_ratings,credits",
+        @Query("append_to_response") appendToResponse: String = "images,content_ratings,credits,similar,external_ids",
         @Query("include_image_language") includeImageLanguage: String = "zh,en,null",
         @Query("api_key") apiKey: String? = null,
         @Header("Authorization") authorization: String? = null,
@@ -141,6 +156,13 @@ data class TmdbDetail(
     @SerializedName("release_dates") val releaseDates: TmdbReleaseDates? = null,
     @SerializedName("content_ratings") val contentRatings: TmdbContentRatings? = null,
     @SerializedName("credits") val credits: TmdbCredits? = null,
+    @SerializedName("imdb_id") val imdbId: String? = null,
+    @SerializedName("external_ids") val externalIds: TmdbExternalIds? = null,
+    @SerializedName("similar") val similar: TmdbListResponse? = null,
+)
+
+data class TmdbExternalIds(
+    @SerializedName("imdb_id") val imdbId: String? = null,
 )
 
 data class TmdbGenre(
@@ -198,6 +220,7 @@ data class TmdbCredits(
 data class TmdbCast(
     @SerializedName("name") val name: String? = null,
     @SerializedName("character") val character: String? = null,
+    @SerializedName("profile_path") val profilePath: String? = null,
 )
 
 data class TmdbCrew(
