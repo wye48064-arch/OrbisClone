@@ -1,21 +1,17 @@
 package com.wye.orbis.ui.books
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
-import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
+import com.wye.orbis.ui.components.liquid.OrbisScrollablePage
 
 /** 书库：骨架空页面，功能后续接入 */
 @Composable
-fun BooksScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PureBlack),
-    ) {
-        OrbisLargeTitleBar(title = "书库")
+fun BooksScreen(barLink: OrbisBarScrollLink) {
+    OrbisGlassPage {
+        OrbisScrollablePage(barLink = barLink) {
+            OrbisLargeTitleBar(title = "书库")
+        }
     }
 }

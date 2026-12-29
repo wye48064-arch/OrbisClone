@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,8 +15,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +28,9 @@ import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.icons.SfIcon
 import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisTopBar
+import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
+import com.wye.orbis.ui.components.liquid.orbisBarScroll
+import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.LabelTertiary
@@ -39,6 +41,7 @@ import com.wye.orbis.ui.theme.SurfaceElevated
 /** 设置独立页：九个二级分组入口 */
 @Composable
 fun SettingsScreen(
+    barLink: OrbisBarScrollLink,
     onBack: () -> Unit,
     onOpenGroup: (SettingsGroup) -> Unit,
 ) {
@@ -51,23 +54,30 @@ fun SettingsScreen(
         ) {
             OrbisTopBar(title = "设置", onBack = onBack)
 
-            Column(
+            val scrollState = rememberOrbisPageScrollState(barLink)
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .orbisBarScroll(barLink, scrollState),
             ) {
-                SettingsGroup.entries.forEachIndexed { index, group ->
-                    SettingsGroupRow(
-                        group = group,
-                        onClick = { onOpenGroup(group) },
-                    )
-                    if (index < SettingsGroup.entries.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            thickness = 0.5.dp,
-                            color = Separator,
+                val skeletonFillerHeight = maxHeight + 120.dp
+                Column(modifier = Modifier.fillMaxSize()) {
+                    SettingsGroup.entries.forEachIndexed { index, group ->
+                        SettingsGroupRow(
+                            group = group,
+                            onClick = { onOpenGroup(group) },
                         )
+                        if (index < SettingsGroup.entries.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 56.dp),
+                                thickness = 0.5.dp,
+                                color = Separator,
+                            )
+                        }
                     }
+                    // 骨架阶段占位：留出不可见的滚动余量，让设置页滚动也能联动底栏；接入真实选项后删掉
+                    Spacer(Modifier.height(skeletonFillerHeight))
                 }
             }
         }

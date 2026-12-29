@@ -10,8 +10,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +26,7 @@ import androidx.navigation.navArgument
 import com.wye.orbis.ui.audio.AudioScreen
 import com.wye.orbis.ui.books.BooksScreen
 import com.wye.orbis.ui.components.liquid.OrbisLiquidBottomBar
+import com.wye.orbis.ui.components.liquid.rememberOrbisBarScrollLink
 import com.wye.orbis.ui.home.HomeScreen
 import com.wye.orbis.ui.navigation.OrbisTab
 import com.wye.orbis.ui.navigation.Routes
@@ -36,16 +37,29 @@ import com.wye.orbis.ui.settings.SettingsScreen
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.video.VideoScreen
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 
 @Composable
 fun OrbisApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentTab = OrbisTab.entries.firstOrNull { it.route == backStackEntry?.destination?.route }
+    val currentRoute = backStackEntry?.destination?.route
+    val currentTab = OrbisTab.entries.firstOrNull { it.route == currentRoute }
     val showBottomBar = backStackEntry == null || currentTab != null
 
-    // 底栏收缩进度：骨架页面还没有滚动列表，先固定为展开态；后续接列表时接 scrollState 驱动
-    val compactProgress = remember { mutableStateOf(0f) }
+    // 底栏滚动联动：当前页面把自己的纵向 ScrollState 注册进 barLink，
+    // 这里用 Glasmio 官方状态（与 MeiloX 同一套 scroll-away 逻辑）统一驱动底栏收缩 / 展开
+    val barLink = rememberOrbisBarScrollLink()
+    val barState = rememberGlasmioNavigationScrollState(
+        scrollState = barLink.activeScrollState,
+        enabled = barLink.activeScrollState != null,
+    )
+    barLink.barState = barState
+
+    // 切换页面 / 切 Tab 时底栏恢复展开（spring 过渡回完整四 Tab）
+    LaunchedEffect(currentRoute) {
+        barState.expand()
+    }
 
     // Glasmio 玻璃宿主：页面内容录进采样层，底栏叠在上层从采样层取像素做模糊 / 折射 / 高光
     GlasmioBackdropHost(
@@ -64,19 +78,21 @@ fun OrbisApp() {
             ) {
                 composable(OrbisTab.Home.route) {
                     HomeScreen(
+                        barLink = barLink,
                         onOpenSearch = { navController.navigate(Routes.SEARCH) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     )
                 }
-                composable(OrbisTab.Books.route) { BooksScreen() }
-                composable(OrbisTab.Audio.route) { AudioScreen() }
-                composable(OrbisTab.Video.route) { VideoScreen() }
+                composable(OrbisTab.Books.route) { BooksScreen(barLink = barLink) }
+                composable(OrbisTab.Audio.route) { AudioScreen(barLink = barLink) }
+                composable(OrbisTab.Video.route) { VideoScreen(barLink = barLink) }
 
                 composable(Routes.SEARCH) {
                     SearchScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
+                        barLink = barLink,
                         onBack = { navController.popBackStack() },
                         onOpenGroup = { group -> navController.navigate(Routes.settingsGroup(group.id)) },
                     )
@@ -122,7 +138,9 @@ fun OrbisApp() {
                     onSearch = {
                         navController.navigate(Routes.SEARCH) { launchSingleTop = true }
                     },
-                    compactProgress = compactProgress,
+                    onExpand = { barState.expand() },
+                    compactProgress = barState.compactProgress,
+                    hintProgress = barState.scrollHintProgress,
                 )
             }
         },

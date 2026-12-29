@@ -1,28 +1,22 @@
 package com.wye.orbis.ui.home
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisIconButton
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
-import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
+import com.wye.orbis.ui.components.liquid.OrbisScrollablePage
 import io.github.neoruaa.glasmio.icons.SfSymbol
 
 /** 主页：骨架阶段只保留大标题、搜索入口、设置入口 */
 @Composable
 fun HomeScreen(
+    barLink: OrbisBarScrollLink,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     OrbisGlassPage {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PureBlack),
-        ) {
+        OrbisScrollablePage(barLink = barLink) {
             OrbisLargeTitleBar(title = "私人藏馆") {
                 OrbisIconButton(
                     symbol = SfSymbol.Search,
