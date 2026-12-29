@@ -16,10 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.neoruaa.glasmio.icons.SfIcon
+import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisTopBar
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
@@ -43,30 +42,32 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenGroup: (SettingsGroup) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PureBlack)
-            .navigationBarsPadding(),
-    ) {
-        OrbisTopBar(title = "设置", onBack = onBack)
-
+    OrbisGlassPage {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .background(PureBlack)
+                .navigationBarsPadding(),
         ) {
-            SettingsGroup.entries.forEachIndexed { index, group ->
-                SettingsGroupRow(
-                    group = group,
-                    onClick = { onOpenGroup(group) },
-                )
-                if (index < SettingsGroup.entries.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = Separator,
+            OrbisTopBar(title = "设置", onBack = onBack)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                SettingsGroup.entries.forEachIndexed { index, group ->
+                    SettingsGroupRow(
+                        group = group,
+                        onClick = { onOpenGroup(group) },
                     )
+                    if (index < SettingsGroup.entries.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 56.dp),
+                            thickness = 0.5.dp,
+                            color = Separator,
+                        )
+                    }
                 }
             }
         }
@@ -94,11 +95,11 @@ private fun SettingsGroupRow(
             .height(52.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = group.icon,
+        SfIcon(
+            systemName = group.symbolName,
             contentDescription = null,
             tint = LabelSecondary,
-            modifier = Modifier.size(22.dp),
+            size = 22.dp,
         )
         Spacer(Modifier.width(14.dp))
         Text(
@@ -107,11 +108,11 @@ private fun SettingsGroupRow(
             fontSize = 17.sp,
             modifier = Modifier.weight(1f),
         )
-        Icon(
-            imageVector = Icons.Outlined.ChevronRight,
+        SfIcon(
+            systemName = "chevron.right",
             contentDescription = null,
             tint = LabelTertiary,
-            modifier = Modifier.size(20.dp),
+            size = 16.dp,
         )
     }
 }

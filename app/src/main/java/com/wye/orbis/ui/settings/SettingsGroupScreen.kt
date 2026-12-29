@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisTopBar
 import com.wye.orbis.ui.theme.PureBlack
 
@@ -15,12 +16,14 @@ fun SettingsGroupScreen(
     group: SettingsGroup,
     onBack: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PureBlack)
-            .navigationBarsPadding(),
-    ) {
-        OrbisTopBar(title = group.title, onBack = onBack)
+    OrbisGlassPage {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PureBlack)
+                .navigationBarsPadding(),
+        ) {
+            OrbisTopBar(title = group.title, onBack = onBack)
+        }
     }
 }

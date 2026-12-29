@@ -4,8 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import io.github.neoruaa.glasmio.core.GlasmioTheme
 
-private val OrbisDarkColorScheme = darkColorScheme(
+val OrbisDarkColorScheme = darkColorScheme(
     primary = SystemBlue,
     onPrimary = Color.White,
     primaryContainer = SystemBlue,
@@ -33,11 +34,16 @@ private val OrbisDarkColorScheme = darkColorScheme(
     scrim = Color.Black,
 )
 
-/** Orbis 主题：固定纯黑深色，不跟随系统浅色 */
+/** Orbis 主题：固定纯黑深色，不跟随系统浅色；玻璃控件走 Glasmio（浅色/深色令牌固定取深色） */
 @Composable
 fun OrbisTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
+    GlasmioTheme(
+        isDark = true,
         colorScheme = OrbisDarkColorScheme,
-        content = content,
-    )
+    ) {
+        MaterialTheme(
+            colorScheme = OrbisDarkColorScheme,
+            content = content,
+        )
+    }
 }
