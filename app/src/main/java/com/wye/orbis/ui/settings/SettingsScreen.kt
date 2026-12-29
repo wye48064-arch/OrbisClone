@@ -44,6 +44,7 @@ fun SettingsScreen(
     barLink: OrbisBarScrollLink,
     onBack: () -> Unit,
     onOpenGroup: (SettingsGroup) -> Unit,
+    onOpenAudioSources: () -> Unit,
 ) {
     OrbisGlassPage {
         Column(
@@ -63,6 +64,17 @@ fun SettingsScreen(
             ) {
                 val skeletonFillerHeight = maxHeight + 120.dp
                 Column(modifier = Modifier.fillMaxSize()) {
+                    // 音库音源管理入口（与音乐库页入口指向同一个音源管理页）
+                    SettingsLinkRow(
+                        symbolName = "music.note",
+                        title = "音源管理",
+                        onClick = onOpenAudioSources,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        thickness = 0.5.dp,
+                        color = Separator,
+                    )
                     SettingsGroup.entries.forEachIndexed { index, group ->
                         SettingsGroupRow(
                             group = group,
@@ -81,6 +93,49 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsLinkRow(
+    symbolName: String,
+    title: String,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (pressed) SurfaceElevated else Color.Transparent)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 20.dp)
+            .height(52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SfIcon(
+            systemName = symbolName,
+            contentDescription = null,
+            tint = LabelSecondary,
+            size = 22.dp,
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = title,
+            color = LabelPrimary,
+            fontSize = 17.sp,
+            modifier = Modifier.weight(1f),
+        )
+        SfIcon(
+            systemName = "chevron.right",
+            contentDescription = null,
+            tint = LabelTertiary,
+            size = 16.dp,
+        )
     }
 }
 

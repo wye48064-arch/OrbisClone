@@ -5,12 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.os.Process
 import android.util.Log
+import com.wye.orbis.data.audio.MusicLibraryStore
+import com.wye.orbis.data.audio.MusicRepository
+import com.wye.orbis.data.audio.MusicSourceStore
 import com.wye.orbis.data.video.NoOpVideoSourceResolver
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.VideoLibraryStore
 import com.wye.orbis.data.video.VideoRepository
 import com.wye.orbis.data.video.VideoSettingsStore
 import com.wye.orbis.data.video.VideoSourceResolver
+import com.wye.orbis.playback.MusicPlayback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -109,6 +113,20 @@ class AppContainer(context: Context) {
 
     /** 影视源解析接口占位：目前不接任何片源，返回 null */
     val videoSourceResolver: VideoSourceResolver = NoOpVideoSourceResolver()
+
+    /** 音库：用户导入音源 / 本地记录 / 仓库 / 全局播放器（ExoPlayer + 队列 + MediaSession） */
+    val musicSourceStore: MusicSourceStore = MusicSourceStore(appContext)
+    val musicLibraryStore: MusicLibraryStore = MusicLibraryStore(appContext)
+    val musicRepository: MusicRepository = MusicRepository(musicSourceStore, okHttpClient)
+    private var musicPlaybackInstance: MusicPlayback? = null
+    val musicPlayback: MusicPlayback
+        get() = musicPlaybackInstance ?: synchronized(this) {
+            musicPlaybackInstance ?: MusicPlayback(appContext, applicationScope, musicRepository, musicLibraryStore)
+                .also { musicPlaybackInstance = it }
+        }
+
+    /** 未进入音库/未开始播放前不提前创建 ExoPlayer；全局迷你条用这个读取已初始化的实例 */
+    fun currentMusicPlayback(): MusicPlayback? = musicPlaybackInstance
 
     /** 详情页 / 继续观看 -> 播放页的一次性传参 */
     var pendingPlayback: PlaybackRequest? = null

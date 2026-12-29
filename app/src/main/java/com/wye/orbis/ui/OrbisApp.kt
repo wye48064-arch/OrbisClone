@@ -11,6 +11,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -27,7 +31,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.wye.orbis.OrbisApplication
+import com.wye.orbis.ui.audio.AudioCollectionScreen
+import com.wye.orbis.ui.audio.AudioListScreen
+import com.wye.orbis.ui.audio.AudioMiniPlayerOverlay
 import com.wye.orbis.ui.audio.AudioScreen
+import com.wye.orbis.ui.audio.AudioSourcesScreen
+import com.wye.orbis.ui.audio.MusicPlayerScreen
 import com.wye.orbis.ui.books.BooksScreen
 import com.wye.orbis.ui.components.liquid.OrbisLiquidBottomBar
 import com.wye.orbis.ui.components.liquid.rememberOrbisBarScrollLink
@@ -95,7 +104,18 @@ fun OrbisApp() {
                     )
                 }
                 composable(OrbisTab.Books.route) { BooksScreen(barLink = barLink) }
-                composable(OrbisTab.Audio.route) { AudioScreen(barLink = barLink) }
+                composable(OrbisTab.Audio.route) {
+                    AudioScreen(
+                        barLink = barLink,
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenSources = { navController.navigate(Routes.AUDIO_SOURCES) },
+                        onOpenCollection = { kind, id ->
+                            navController.navigate(Routes.audioCollection(kind, id))
+                        },
+                        onOpenList = { kind -> navController.navigate(Routes.audioList(kind)) },
+                        onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+                    )
+                }
                 composable(OrbisTab.Video.route) {
                     VideoScreen(
                         barLink = barLink,
@@ -122,6 +142,7 @@ fun OrbisApp() {
                         barLink = barLink,
                         onBack = { navController.popBackStack() },
                         onOpenGroup = { group -> navController.navigate(Routes.settingsGroup(group.id)) },
+                        onOpenAudioSources = { navController.navigate(Routes.AUDIO_SOURCES) },
                     )
                 }
                 composable(
@@ -209,6 +230,44 @@ fun OrbisApp() {
                 composable(Routes.VIDEO_PLAYER) {
                     VideoPlayerScreen(onBack = { navController.popBackStack() })
                 }
+
+                // 音库子页面：音源管理 / 专辑歌单详情 / 最近下载收藏 / 全屏播放页
+                composable(Routes.AUDIO_SOURCES) {
+                    AudioSourcesScreen(onBack = { navController.popBackStack() })
+                }
+                composable(
+                    route = Routes.AUDIO_LIST,
+                    arguments = listOf(navArgument(Routes.ARG_AUDIO_KIND) { type = NavType.StringType }),
+                ) { entry ->
+                    AudioListScreen(
+                        kind = entry.arguments?.getString(Routes.ARG_AUDIO_KIND) ?: "recent",
+                        onBack = { navController.popBackStack() },
+                        onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+                    )
+                }
+                composable(
+                    route = Routes.AUDIO_COLLECTION,
+                    arguments = listOf(
+                        navArgument(Routes.ARG_AUDIO_KIND) { type = NavType.StringType },
+                        navArgument(Routes.ARG_AUDIO_ID) { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    AudioCollectionScreen(
+                        kind = entry.arguments?.getString(Routes.ARG_AUDIO_KIND) ?: "playlist",
+                        id = entry.arguments?.getString(Routes.ARG_AUDIO_ID).orEmpty(),
+                        onBack = { navController.popBackStack() },
+                        onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+                    )
+                }
+                composable(
+                    route = Routes.AUDIO_PLAYER,
+                    enterTransition = { slideInVertically { fullHeight -> fullHeight } + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    exitTransition = { slideOutVertically { fullHeight -> fullHeight } + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    popEnterTransition = { fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    popExitTransition = { slideOutVertically { fullHeight -> fullHeight } + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                ) {
+                    MusicPlayerScreen(onDismiss = { navController.popBackStack() })
+                }
             }
         },
         overlayContent = {
@@ -242,6 +301,25 @@ fun OrbisApp() {
                     onExpand = { barState.expand() },
                     compactProgress = barState.compactProgress,
                     hintProgress = barState.scrollHintProgress,
+                )
+            }
+
+            // 音库全局迷你播放条：悬浮在底栏上方（非 Tab 页时贴近底部），播放页内隐藏
+            val miniPlayback = app.container.currentMusicPlayback()
+            if (miniPlayback != null) {
+                AudioMiniPlayerOverlay(
+                    playback = miniPlayback,
+                    visible = currentRoute != Routes.AUDIO_PLAYER,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            bottom = if (showBottomBar) 86.dp else 12.dp,
+                        ),
+                    onClick = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+                    onNext = { miniPlayback.queueManager.playNext() },
                 )
             }
         },

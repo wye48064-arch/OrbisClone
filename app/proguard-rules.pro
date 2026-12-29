@@ -30,6 +30,16 @@
 -keep class com.wye.orbis.OrbisApplication { *; }
 -keep class com.wye.orbis.AppContainer { *; }
 
+# 音库：Gson 反射序列化的歌曲/歌单/音源配置与 DataStore 记录
+-keep class com.wye.orbis.data.audio.** { *; }
+-keep class com.wye.orbis.playback.** { *; }
+-keep class com.wye.orbis.ui.audio.** { *; }
+# Media3 MediaSessionService 由系统组件反射启动
+-keep class com.wye.orbis.playback.MusicService { *; }
+-keep class androidx.media3.session.** { *; }
+-keep class androidx.media3.common.** { *; }
+-dontwarn androidx.media3.**
+
 # ViewModel 由默认 Factory 反射构造
 -keep class com.wye.orbis.ui.video.*ViewModel { <init>(...); }
 
