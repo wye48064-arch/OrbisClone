@@ -43,6 +43,7 @@ import com.wye.orbis.ui.video.VideoCategoryScreen
 import com.wye.orbis.ui.video.VideoDetailScreen
 import com.wye.orbis.ui.video.VideoPlayerScreen
 import com.wye.orbis.ui.video.VideoFavoritesScreen
+import com.wye.orbis.ui.video.VideoHistoryScreen
 import com.wye.orbis.ui.video.VideoScreen
 import com.wye.orbis.ui.video.VideoSearchScreen
 import com.wye.orbis.ui.video.VideoSettingsScreen
@@ -107,6 +108,7 @@ fun OrbisApp() {
                         },
                         onOpenSettings = { navController.navigate(Routes.VIDEO_SETTINGS) },
                         onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
+                        onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
                         onPlay = { request ->
                             app.container.pendingPlayback = request
                             navController.navigate(Routes.VIDEO_PLAYER)
@@ -192,6 +194,15 @@ fun OrbisApp() {
                         onBack = { navController.popBackStack() },
                         onOpenDetail = { mediaType, tmdbId ->
                             navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        },
+                    )
+                }
+                composable(Routes.VIDEO_HISTORY) {
+                    VideoHistoryScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlay = { request ->
+                            app.container.pendingPlayback = request
+                            navController.navigate(Routes.VIDEO_PLAYER)
                         },
                     )
                 }

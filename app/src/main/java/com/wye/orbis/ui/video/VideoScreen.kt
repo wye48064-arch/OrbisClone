@@ -178,7 +178,8 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             container.videoLibraryStore.progressList.collect { list ->
-                _uiState.update { it.copy(continueWatching = list.take(12)) }
+                // 最近有进展的排最前；首页展示全部记录，右上角数量与「全部记录」页保持一致
+                _uiState.update { it.copy(continueWatching = list.sortedByDescending { p -> p.updatedAt }) }
             }
         }
         load()
@@ -216,7 +217,7 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
 
 /**
  * 影库首页（沉浸式）：
- * Hero（约 55% 屏，底部融入主色氛围底）-> 继续观看（有记录才显示）-> 分类胶囊 -> TMDB 分区
+ * Hero（约 55% 屏，底部融入主色氛围底）-> 继续观看（有记录才显示，无记录时下方分区直接上移）-> TMDB 分区（标题右侧「更多」进分类）
  * 左上角玻璃 TMDB 数据源下拉胶囊，右上角玻璃收藏爱心圆钮；内容滚动接底栏滚动收缩
  */
 @Composable
@@ -226,6 +227,7 @@ fun VideoScreen(
     onOpenCategory: (VideoCategory) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenHistory: () -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
 ) {
     val vm: VideoHomeViewModel = viewModel()
@@ -295,12 +297,10 @@ fun VideoScreen(
                                 ContinueWatchingSection(
                                     items = state.continueWatching,
                                     imageBase = state.imageBase,
+                                    onOpenHistory = onOpenHistory,
                                     onPlay = onPlay,
                                 )
                             }
-                        }
-                        item(key = "categories") {
-                            CategoryChipsRow(onOpenCategory = onOpenCategory)
                         }
                         itemsIndexed(
                             items = state.sections,
@@ -756,61 +756,71 @@ private fun HeroDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 
 /* ------------------------------ 继续观看 ------------------------------ */
 
+/** 由一条观看进度构造续播请求：播放器按 媒体/季/集 读取已存进度，从上次播放位置继续 */
+internal fun watchProgressPlaybackRequest(progress: WatchProgress): PlaybackRequest {
+    val mediaType = MediaType.from(progress.mediaType) ?: MediaType.Movie
+    val episode = TvEpisode(
+        seasonNumber = progress.seasonNumber,
+        episodeNumber = progress.episodeNumber,
+        name = progress.episodeName.ifBlank { progress.title },
+        overview = "",
+        stillPath = null,
+        runtime = null,
+        airDate = null,
+        score = null,
+    )
+    return PlaybackRequest(
+        mediaType = mediaType,
+        tmdbId = progress.tmdbId,
+        title = progress.title,
+        posterPath = progress.posterPath,
+        backdropPath = progress.backdropPath,
+        seasonNumber = progress.seasonNumber,
+        episodes = listOf(episode),
+        episodeIndex = 0,
+    )
+}
+
 @Composable
 private fun ContinueWatchingSection(
     items: List<WatchProgress>,
     imageBase: String,
+    onOpenHistory: () -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
 ) {
-    Column(Modifier.padding(top = 14.dp)) {
-        SectionHeader(title = "继续观看", trailingText = "${items.size} 部")
+    Column(Modifier.padding(top = 18.dp)) {
+        // 标题左，右侧数量 + 箭头，点击进入全部记录
+        SectionHeader(
+            title = "继续观看",
+            trailingText = "${items.size}",
+            onTrailingClick = onOpenHistory,
+        )
         Spacer(Modifier.height(10.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items, key = { it.key }) { progress ->
-                ContinueCard(
+                WatchProgressCard(
                     progress = progress,
                     imageBase = imageBase,
-                    onClick = {
-                        val mediaType = MediaType.from(progress.mediaType) ?: MediaType.Movie
-                        val episode = TvEpisode(
-                            seasonNumber = progress.seasonNumber,
-                            episodeNumber = progress.episodeNumber,
-                            name = progress.episodeName.ifBlank { progress.title },
-                            overview = "",
-                            stillPath = null,
-                            runtime = null,
-                            airDate = null,
-                            score = null,
-                        )
-                        onPlay(
-                            PlaybackRequest(
-                                mediaType = mediaType,
-                                tmdbId = progress.tmdbId,
-                                title = progress.title,
-                                posterPath = progress.posterPath,
-                                backdropPath = progress.backdropPath,
-                                seasonNumber = progress.seasonNumber,
-                                episodes = listOf(episode),
-                                episodeIndex = 0,
-                            ),
-                        )
-                    },
+                    onClick = { onPlay(watchProgressPlaybackRequest(progress)) },
+                    modifier = Modifier.width(264.dp),
                 )
             }
         }
     }
 }
 
+/** 16:9 观看进度卡：卡上进度条+时长，卡下片名 + S01 · E28 · 集名；首页横滑与全部记录页共用 */
 @Composable
-private fun ContinueCard(
+internal fun WatchProgressCard(
     progress: WatchProgress,
     imageBase: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(Modifier.width(264.dp).scaleClickable(onClick = onClick)) {
+    Column(modifier.scaleClickable(onClick = onClick)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -881,25 +891,6 @@ private fun ContinueCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-/* ------------------------------ 分类胶囊 ------------------------------ */
-
-@Composable
-private fun CategoryChipsRow(onOpenCategory: (VideoCategory) -> Unit) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(top = 14.dp),
-    ) {
-        items(VideoCategory.entries) { category ->
-            VideoCategoryPill(
-                text = category.title,
-                selected = false,
-                onClick = { onOpenCategory(category) },
-            )
-        }
     }
 }
 
