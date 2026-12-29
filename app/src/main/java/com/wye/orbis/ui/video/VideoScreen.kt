@@ -3,11 +3,9 @@ package com.wye.orbis.ui.video
 import android.app.Application
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,11 +30,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,7 +46,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,6 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -103,6 +108,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -252,77 +258,95 @@ fun VideoScreen(
     }
     val nestedConnection = barLink.barState?.nestedScrollConnection
 
-    // Hero 轮播状态提升到页面：主色提取跟随当前页
+    // Hero 轮播状态提升到页面：背景层视差、氛围色插值、自动翻页共享同一个 PagerState
     val heroPagerState = rememberPagerState(pageCount = { state.heroes.size })
-    val heroIndex = heroPagerState.currentPage.coerceIn(0, (state.heroes.size - 1).coerceAtLeast(0))
-    val currentHero = state.heroes.getOrNull(heroIndex)
-    val heroKey = currentHero?.let { "${it.brief.mediaType.key}:${it.brief.tmdbId}" }
 
-    // 保留上一页的氛围色直到新主色提取完成，避免切换 Hero 时先闪回兜底色
-    var ambientTarget by remember { mutableStateOf(AmbientFallback) }
-    LaunchedEffect(heroKey, state.imageBase) {
-        val hero = currentHero ?: return@LaunchedEffect
-        val url = imageUrl(state.imageBase, "w300", hero.brief.backdropPath ?: hero.brief.posterPath)
-        extractAmbientColor(context, url)?.let { ambientTarget = it }
+    // 所有 Hero 页的主色（按 媒体:tmdbId 缓存）；滑动时按页面进度在相邻两页主色间实时线性插值，
+    // 拖到一半正好是两页中间色，松手吸附过程中颜色随分页进度连续过渡
+    val heroAmbientByKey = remember { mutableStateMapOf<String, Color>() }
+    LaunchedEffect(state.heroes, state.imageBase) {
+        val pending = state.heroes.map { hero ->
+            val key = heroAmbientKey(hero)
+            key to async {
+                val url = imageUrl(state.imageBase, "w300", hero.brief.backdropPath ?: hero.brief.posterPath)
+                extractAmbientColor(context, url)
+            }
+        }
+        pending.forEach { (key, deferred) ->
+            deferred.await()?.let { color -> heroAmbientByKey[key] = color }
+        }
     }
-    val ambientColor by animateColorAsState(
-        targetValue = ambientTarget,
-        animationSpec = tween(durationMillis = 600),
-        label = "heroAmbient",
-    )
-    // 整页唯一一层连续背景：Hero 主色从顶部一路平滑渐变到屏幕底部纯黑，不再按 Hero 高度分段
-    val pageBackground = remember(ambientColor) { ambientPageBrush(ambientColor) }
 
-    // 内层玻璃宿主：采样页面（Hero 大图 / 海报流），左上数据源胶囊 + 右上搜索圆钮浮在采样层上方
+    // 内层玻璃宿主：采样页面（Hero 视差背景 + 前景分页 + 海报流），左上数据源胶囊 + 右上搜索圆钮浮在采样层上方
     GlasmioBackdropHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
-            Box(Modifier.fillMaxSize().background(pageBackground)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PureBlack)
+                    .drawBehind {
+                        // 整页唯一一层连续氛围背景：主色随滑动进度实时混合，从顶部一路渐变到屏幕底部纯黑
+                        val ambient = heroAmbientColorAt(heroPagerState, state.heroes, heroAmbientByKey)
+                        drawRect(brush = ambientPageBrush(ambient))
+                    },
+            ) {
                 when {
                     state.loading && state.sections.isEmpty() -> LoadingCenter()
                     state.error != null && state.sections.isEmpty() -> ErrorCenter(state.error.orEmpty(), onRetry = vm::load)
-                    else -> LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (nestedConnection != null) Modifier.nestedScroll(nestedConnection) else Modifier,
-                            ),
-                    ) {
-                        item(key = "hero") {
-                            HeroCarousel(
+                    else -> {
+                        if (state.heroes.isNotEmpty()) {
+                            HeroParallaxBackground(
                                 heroes = state.heroes,
                                 imageBase = state.imageBase,
-                                heroHeight = heroHeight,
                                 pagerState = heroPagerState,
-                                pageScrollInProgress = listState.isScrollInProgress,
-                                onOpenDetail = onOpenDetail,
+                                heroHeight = heroHeight,
+                                listState = listState,
                             )
                         }
-                        if (state.continueWatching.isNotEmpty()) {
-                            item(key = "continue") {
-                                ContinueWatchingSection(
-                                    items = state.continueWatching,
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (nestedConnection != null) Modifier.nestedScroll(nestedConnection) else Modifier,
+                                ),
+                        ) {
+                            item(key = "hero") {
+                                HeroCarousel(
+                                    heroes = state.heroes,
                                     imageBase = state.imageBase,
-                                    onOpenHistory = onOpenHistory,
-                                    onPlay = onPlay,
-                                )
-                            }
-                        }
-                        itemsIndexed(
-                            items = state.sections,
-                            key = { _, section -> section.category.key },
-                        ) { index, section ->
-                            EnterItem(index = index) {
-                                VideoSectionRow(
-                                    section = section,
-                                    imageBase = state.imageBase,
+                                    heroHeight = heroHeight,
+                                    pagerState = heroPagerState,
+                                    pageScrollInProgress = listState.isScrollInProgress,
                                     onOpenDetail = onOpenDetail,
-                                    onOpenCategory = onOpenCategory,
                                 )
                             }
+                            if (state.continueWatching.isNotEmpty()) {
+                                item(key = "continue") {
+                                    ContinueWatchingSection(
+                                        items = state.continueWatching,
+                                        imageBase = state.imageBase,
+                                        onOpenHistory = onOpenHistory,
+                                        onPlay = onPlay,
+                                    )
+                                }
+                            }
+                            itemsIndexed(
+                                items = state.sections,
+                                key = { _, section -> section.category.key },
+                            ) { index, section ->
+                                EnterItem(index = index) {
+                                    VideoSectionRow(
+                                        section = section,
+                                        imageBase = state.imageBase,
+                                        onOpenDetail = onOpenDetail,
+                                        onOpenCategory = onOpenCategory,
+                                    )
+                                }
+                            }
+                            item(key = "bottom-space") { Spacer(Modifier.height(132.dp)) }
                         }
-                        item(key = "bottom-space") { Spacer(Modifier.height(132.dp)) }
                     }
                 }
             }
@@ -497,6 +521,155 @@ internal suspend fun extractAmbientColor(context: Context, url: String?): Color?
 
 /* ------------------------------ Hero 轮播 ------------------------------ */
 
+private fun heroAmbientKey(hero: HeroItem): String =
+    "${hero.brief.mediaType.key}:${hero.brief.tmdbId}"
+
+/** 按当前分页进度在相邻两页主色之间线性混合：落在两页中间时正好是两页中间色 */
+private fun heroAmbientColorAt(
+    pagerState: PagerState,
+    heroes: List<HeroItem>,
+    colors: Map<String, Color>,
+): Color {
+    if (heroes.isEmpty()) return AmbientFallback
+    val maxIndex = heroes.lastIndex
+    val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+        .coerceIn(0f, maxIndex.toFloat())
+    val lower = pos.toInt().coerceIn(0, maxIndex)
+    val upper = (lower + 1).coerceAtMost(maxIndex)
+    val fraction = if (lower == upper) 0f else (pos - lower).coerceIn(0f, 1f)
+    val fromColor = colors[heroAmbientKey(heroes[lower])] ?: AmbientFallback
+    val toColor = colors[heroAmbientKey(heroes[upper])] ?: fromColor
+    return lerp(fromColor, toColor, fraction)
+}
+
+/** Hero 背景图向下延伸到「继续观看」区下方的额外高度，底部渐变遮罩融进整页氛围背景 */
+private val HeroBgExtraHeight = 300.dp
+
+/**
+ * Hero 视差背景层：独立于前景分页器绘制在页面底部，高度延伸到继续观看区下方；
+ * 滑动时背景按「页面滑动距离 × 0.3」同方向平移（宽度放大到屏宽 1.3 倍防露边），
+ * 与全速横移的前景形成视差；底部用 DstIn 渐变遮罩渐隐为透明，透出连续氛围渐变。
+ */
+@Composable
+private fun HeroParallaxBackground(
+    heroes: List<HeroItem>,
+    imageBase: String,
+    pagerState: PagerState,
+    heroHeight: Dp,
+    listState: LazyListState,
+) {
+    if (heroes.isEmpty()) return
+    val bgHeight = heroHeight + HeroBgExtraHeight
+    val density = LocalDensity.current
+    val heroHeightPx = with(density) { heroHeight.toPx() }
+    val maxIndex = heroes.lastIndex
+    val fadeStart = ((heroHeight / bgHeight) + 0.03f).coerceIn(0.55f, 0.85f)
+
+    val lowerIndex by remember(heroes) {
+        derivedStateOf {
+            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, maxIndex.toFloat())
+            pos.toInt().coerceIn(0, maxIndex)
+        }
+    }
+    val upperIndex by remember(heroes) {
+        derivedStateOf {
+            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, maxIndex.toFloat())
+            (pos.toInt() + 1).coerceIn(0, maxIndex)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(bgHeight)
+            .graphicsLayer {
+                // 纵向跟随首页列表一起滚动，滚过 Hero 时渐隐，避免停在下方分区内容后面影响可读性
+                val scroll = if (listState.firstVisibleItemIndex == 0) {
+                    listState.firstVisibleItemScrollOffset.toFloat()
+                } else {
+                    heroHeightPx
+                }
+                translationY = -scroll
+                val fadeFrom = heroHeightPx * 0.55f
+                alpha = (1f - ((scroll - fadeFrom) / (heroHeightPx - fadeFrom).coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f)
+            }
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = heroFadeMaskBrush(fadeStart),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    ) {
+        val layerWidth = maxWidth * 1.3f
+        val widthPx = constraints.maxWidth.toFloat()
+        // 当前页（下层）不透明铺底、目标页（上层）按进度淡入；按页面 key 复用同一条图片节点，
+        // 越过整页边界时不会重新创建 AsyncImage/请求，避免吸附瞬间闪黑。
+        // 两层均按「滑动距离 × 0.3」同向平移：左移最多 0.3 屏宽，1.3 倍宽刚好不露边。
+        val pages = if (upperIndex != lowerIndex) listOf(lowerIndex, upperIndex) else listOf(lowerIndex)
+        pages.forEach { index ->
+            val isUpper = index != lowerIndex
+            key(heroAmbientKey(heroes[index])) {
+                HeroBgImage(
+                    hero = heroes[index],
+                    imageBase = imageBase,
+                    modifier = Modifier
+                        .width(layerWidth)
+                        .height(bgHeight)
+                        .graphicsLayer {
+                            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, maxIndex.toFloat())
+                            translationX = (index - pos) * widthPx * 0.3f
+                            alpha = if (isUpper) {
+                                (pos - pos.toInt()).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                        },
+                )
+            }
+        }
+        // 继续观看 / 分区所在的图片下半段轻压暗，保证白字可读；底边随遮罩一起渐隐，不留边线
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.56f to Color.Transparent,
+                        0.72f to Color.Black.copy(alpha = 0.18f),
+                        0.88f to Color.Black.copy(alpha = 0.36f),
+                        1f to Color.Black.copy(alpha = 0.48f),
+                    ),
+                ),
+        )
+    }
+}
+
+@Composable
+private fun HeroBgImage(
+    hero: HeroItem,
+    imageBase: String,
+    modifier: Modifier,
+) {
+    Box(modifier.background(Color(0xFF0B0B0C))) {
+        val url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
+        if (!url.isNullOrBlank()) {
+            // 不使用 Coil 自带 crossfade：换页时的渐隐由视差层的上层 alpha 统一处理，避免吸附瞬间叠出旧图残影
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(url).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
 @Composable
 private fun HeroCarousel(
     heroes: List<HeroItem>,
@@ -532,11 +705,12 @@ private fun HeroCarousel(
         }
     }
 
-    // 预加载当前页与前后相邻页的 Hero 背景图（w1280），快速连滑 / 自动轮播时下一页已就绪不白闪
+    // 预加载当前页与前后相邻页的视差背景图（w1280，尺寸与背景层 1.3 倍屏宽 × 延伸高度一致），
+    // 快速连滑 / 自动轮播时下一页已就绪不白闪
     val density = LocalDensity.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
-    val targetWidth = with(density) { screenWidthDp.roundToPx() }.coerceAtLeast(1)
-    val targetHeight = with(density) { heroHeight.roundToPx() }.coerceAtLeast(1)
+    val targetWidth = with(density) { (screenWidthDp * 1.3f).roundToPx() }.coerceAtLeast(1)
+    val targetHeight = with(density) { (heroHeight + HeroBgExtraHeight).roundToPx() }.coerceAtLeast(1)
     LaunchedEffect(heroes, imageBase, pagerState.currentPage, targetWidth, targetHeight) {
         val count = heroes.size
         if (count == 0) return@LaunchedEffect
@@ -590,8 +764,17 @@ private fun HeroCarousel(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            // 左右各预组合一页，相邻页图片 / logo 提前加载，滑入时不会白闪
+            // 左右各预组合一页，相邻页 logo 提前加载，滑入时不会白闪
             beyondViewportPageCount = 1,
+            // 松手按最近一页吸附，使用 spring 动画；一次手势最多翻一页，避免连跳
+            flingBehavior = PagerDefaults.flingBehavior(
+                state = pagerState,
+                pagerSnapDistance = PagerSnapDistance.atMost(1),
+                snapAnimationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ),
         ) { page ->
             val hero = heroes[page]
             Box(
@@ -602,49 +785,29 @@ private fun HeroCarousel(
                         indication = null,
                     ) { onOpenDetail(hero.brief.mediaType, hero.brief.tmdbId) },
             ) {
-                // 图片层：底部用渐变遮罩渐隐为透明，直接透出整页唯一的连续氛围背景；
-                // 不再在 Hero 内叠一层不透明氛围色，避免与页面背景拼出横线
+                // 前景页只放 logo / 评分行 / 简介（整页随 Pager 全速横移）；
+                // 背景图由后方 HeroParallaxBackground 以 0.3 倍速视差绘制，底部遮罩渐隐进整页氛围背景
+                // 顶部状态栏压暗
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = heroFadeMaskBrush(0.40f),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    RemoteImage(
-                        url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath),
-                        contentDescription = hero.brief.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        backgroundColor = Color(0xFF0B0B0C),
-                    )
-                    // 顶部状态栏压暗
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.45f),
-                                0.16f to Color.Transparent,
-                            ),
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.45f),
+                            0.16f to Color.Transparent,
                         ),
-                    )
-                    // 文字区轻压暗，保证白字可读（底边回到透明，不留下边线）
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.46f to Color.Transparent,
-                                0.70f to Color.Black.copy(alpha = 0.26f),
-                                0.88f to Color.Black.copy(alpha = 0.12f),
-                                1f to Color.Transparent,
-                            ),
+                    ),
+                )
+                // 文字区轻压暗，保证白字可读（底边回到透明，不留下边线）
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.46f to Color.Transparent,
+                            0.70f to Color.Black.copy(alpha = 0.26f),
+                            0.88f to Color.Black.copy(alpha = 0.12f),
+                            1f to Color.Transparent,
                         ),
-                    )
-                }
+                    ),
+                )
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
