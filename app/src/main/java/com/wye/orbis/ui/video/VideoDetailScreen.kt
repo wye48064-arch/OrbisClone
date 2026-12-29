@@ -46,15 +46,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -388,11 +387,10 @@ fun VideoDetailScreen(
     val context = LocalContext.current
 
     val sharpUrl = imageUrl(state.imageBase, "w1280", detail?.backdropPath ?: detail?.posterPath)
-    val blurUrl = imageUrl(state.imageBase, "w780", detail?.backdropPath ?: detail?.posterPath)
     val logoUrl = imageUrl(state.imageBase, "w500", detail?.logoPath)
     val ambientUrl = imageUrl(state.imageBase, "w300", detail?.backdropPath ?: detail?.posterPath)
 
-    // 背景主色提取 -> 压暗氛围色（全页背景连续，不出现纯黑断层）
+    // 背景主色提取 -> 整页唯一一层连续氛围渐变：顶部主色平滑过渡到底部纯黑，不分段、不叠第二层背景
     var ambientTarget by remember { mutableStateOf(AmbientFallback) }
     LaunchedEffect(ambientUrl) {
         extractAmbientColor(context, ambientUrl)?.let { ambientTarget = it }
@@ -402,7 +400,7 @@ fun VideoDetailScreen(
         animationSpec = tween(durationMillis = 650),
         label = "detailAmbient",
     )
-    val ambientDeep = lerp(ambientColor, PureBlack, 0.55f)
+    val pageBackground = remember(ambientColor) { ambientPageBrush(ambientColor) }
 
     GlasmioBackdropHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
@@ -411,57 +409,8 @@ fun VideoDetailScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(PureBlack)
-                    .drawBehind {
-                        // 全页氛围底：顶部到 Hero 结束保持氛围主色，之后由氛围色 -> 深氛围色 -> 纯黑
-                        val heroFrac = (heroHeight.toPx() / size.height).coerceIn(0.25f, 0.75f)
-                        val holdFrac = (heroFrac + 0.06f).coerceAtMost(0.85f)
-                        val deepFrac = (holdFrac + 0.20f).coerceAtMost(0.97f)
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0f to ambientColor,
-                                    holdFrac to ambientColor,
-                                    deepFrac to ambientDeep,
-                                    1f to PureBlack,
-                                ),
-                                startY = 0f,
-                                endY = size.height,
-                            ),
-                        )
-                    },
+                    .background(pageBackground),
             ) {
-                // 背景主色氛围模糊层：整幅背景图放大 + 高斯模糊，随滚动做轻视差
-                if (blurUrl != null && detail != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current).data(blurUrl).crossfade(260).build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(heroHeight + 140.dp)
-                            .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                            .graphicsLayer {
-                                alpha = 0.42f
-                                scaleX = 1.3f
-                                scaleY = 1.3f
-                                translationY = scrollState.value * 0.25f
-                            },
-                    )
-                    Box(
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(heroHeight + 140.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.50f to ambientColor.copy(alpha = 0.35f),
-                                    1f to ambientColor,
-                                ),
-                            ),
-                    )
-                }
                 when {
                     state.loading && detail == null -> LoadingCenter()
                     detail == null -> ErrorCenter(
@@ -481,7 +430,6 @@ fun VideoDetailScreen(
                                 logoUrl = logoUrl,
                                 heroHeight = heroHeight,
                                 scrollValue = scrollState.value,
-                                ambientColor = ambientColor,
                             )
                             DetailInfo(
                                 state = state,
@@ -596,38 +544,48 @@ private fun DetailHero(
     logoUrl: String?,
     heroHeight: Dp,
     scrollValue: Int,
-    ambientColor: Color,
 ) {
     Box(Modifier.fillMaxWidth().height(heroHeight).clipToBounds()) {
-        if (sharpUrl != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(sharpUrl).crossfade(260).build(),
-                contentDescription = detail.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(heroHeight + 90.dp)
-                    .graphicsLayer {
-                        // 视差：背景比内容滚动慢
-                        translationY = scrollValue * 0.4f
-                        scaleX = 1.04f
-                        scaleY = 1.04f
-                    },
+        // 图片 + 顶部压暗整体做底部渐变遮罩：底边 alpha 归零，直接渐隐进整页唯一连续氛围背景；
+        // 不再在 Hero 底部叠不透明氛围色层，避免出现横线
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = heroFadeMaskBrush(0.42f),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+        ) {
+            if (sharpUrl != null) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(sharpUrl).crossfade(260).build(),
+                    contentDescription = detail.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroHeight + 90.dp)
+                        .graphicsLayer {
+                            // 视差：背景比内容滚动慢
+                            translationY = scrollValue * 0.4f
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                        },
+                )
+            }
+            // 顶部轻压暗
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.30f),
+                        0.28f to Color.Transparent,
+                    ),
+                ),
             )
         }
-        // 顶部轻压暗；底部渐隐隐入氛围主色（不是纯黑），与页面背景无缝衔接
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.30f),
-                    0.28f to Color.Transparent,
-                    0.56f to Color.Transparent,
-                    0.76f to ambientColor.copy(alpha = 0.50f),
-                    0.90f to ambientColor.copy(alpha = 0.92f),
-                    1f to ambientColor,
-                ),
-            ),
-        )
         if (logoUrl != null) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(logoUrl).crossfade(260).build(),

@@ -49,8 +49,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -103,9 +106,38 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.absoluteValue
+import kotlin.math.pow
 
 /** 无主色可提取时的兜底氛围色（深暖灰，不纯黑） */
 internal val AmbientFallback = Color(0xFF141210)
+
+/**
+ * 整页唯一一层连续氛围背景：顶部为 Hero 海报主色，沿整屏高度平滑过渡到底部纯黑。
+ * 用幂次曲线均匀采样色标，单一竖向渐变完成，不做分段拼接、不叠第二层背景，因此不会出现横线或色块分界。
+ */
+internal fun ambientPageBrush(ambient: Color): Brush {
+    val steps = 24
+    val stops = Array(steps + 1) { i ->
+        val t = i / steps.toFloat()
+        t to lerp(ambient, PureBlack, t.pow(1.35f))
+    }
+    return Brush.verticalGradient(colorStops = stops)
+}
+
+/**
+ * Hero 图片层的底部渐隐遮罩（配合 BlendMode.DstIn 使用）：
+ * [fadeStart] 以上完全不透明，之后按 smoothstep 平滑衰减，底边 alpha 精确归零，直接透出下方连续氛围背景。
+ */
+internal fun heroFadeMaskBrush(fadeStart: Float): Brush {
+    val steps = 14
+    val stops = Array(steps + 1) { i ->
+        val u = i / steps.toFloat()
+        val t = fadeStart + (1f - fadeStart) * u
+        val alpha = 1f - (u * u * (3f - 2f * u))
+        t to Color.Black.copy(alpha = alpha)
+    }
+    return Brush.verticalGradient(colorStops = stops)
+}
 
 /** 影库首页 UI 状态 */
 data class VideoHomeUiState(
@@ -203,7 +235,6 @@ fun VideoScreen(
     val configuration = LocalConfiguration.current
     val screenHeight = configuration.screenHeightDp.dp
     val heroHeight: Dp = (screenHeight * 0.55f).coerceAtLeast(380.dp)
-    val heroStop = (heroHeight / screenHeight).coerceIn(0.50f, 0.68f)
 
     DisposableEffect(barLink, listState) {
         barLink.activeScrollState = listState
@@ -231,15 +262,8 @@ fun VideoScreen(
         animationSpec = tween(durationMillis = 650),
         label = "heroAmbient",
     )
-    val ambientDeep = lerp(ambientColor, PureBlack, 0.55f)
-    val pageBackground = remember(ambientColor, heroStop) {
-        Brush.verticalGradient(
-            0f to ambientColor,
-            heroStop to ambientColor,
-            (heroStop + 0.20f).coerceAtMost(0.90f) to ambientDeep,
-            1f to PureBlack,
-        )
-    }
+    // 整页唯一一层连续背景：Hero 主色从顶部一路平滑渐变到屏幕底部纯黑，不再按 Hero 高度分段
+    val pageBackground = remember(ambientColor) { ambientPageBrush(ambientColor) }
 
     // 内层玻璃宿主：采样页面（Hero 大图 / 海报流），左上数据源胶囊 + 右上搜索圆钮浮在采样层上方
     GlasmioBackdropHost(
@@ -262,7 +286,6 @@ fun VideoScreen(
                                 heroes = state.heroes,
                                 imageBase = state.imageBase,
                                 heroHeight = heroHeight,
-                                ambientColor = ambientColor,
                                 pagerState = heroPagerState,
                                 onOpenDetail = onOpenDetail,
                             )
@@ -472,7 +495,6 @@ private fun HeroCarousel(
     heroes: List<HeroItem>,
     imageBase: String,
     heroHeight: Dp,
-    ambientColor: Color,
     pagerState: PagerState,
     onOpenDetail: (MediaType, Int) -> Unit,
 ) {
@@ -510,47 +532,49 @@ private fun HeroCarousel(
                         indication = null,
                     ) { onOpenDetail(hero.brief.mediaType, hero.brief.tmdbId) },
             ) {
-                RemoteImage(
-                    url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath),
-                    contentDescription = hero.brief.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    backgroundColor = Color(0xFF0B0B0C),
-                )
-                // 顶部状态栏压暗
+                // 图片层：底部用渐变遮罩渐隐为透明，直接透出整页唯一的连续氛围背景；
+                // 不再在 Hero 内叠一层不透明氛围色，避免与页面背景拼出横线
                 Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.45f),
-                            0.16f to Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = heroFadeMaskBrush(0.40f),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                ) {
+                    RemoteImage(
+                        url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath),
+                        contentDescription = hero.brief.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        backgroundColor = Color(0xFF0B0B0C),
+                    )
+                    // 顶部状态栏压暗
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.45f),
+                                0.16f to Color.Transparent,
+                            ),
                         ),
-                    ),
-                )
-                // 底部融入氛围主色：终点与页面背景顶部同色，无纯黑断层
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.40f to Color.Transparent,
-                            0.56f to ambientColor.copy(alpha = 0.30f),
-                            0.70f to ambientColor.copy(alpha = 0.72f),
-                            0.84f to ambientColor.copy(alpha = 0.94f),
-                            1f to ambientColor,
+                    )
+                    // 文字区轻压暗，保证白字可读（底边回到透明，不留下边线）
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.46f to Color.Transparent,
+                                0.70f to Color.Black.copy(alpha = 0.26f),
+                                0.88f to Color.Black.copy(alpha = 0.12f),
+                                1f to Color.Transparent,
+                            ),
                         ),
-                    ),
-                )
-                // 文字区轻压暗，保证白字可读
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.48f to Color.Transparent,
-                            0.72f to Color.Black.copy(alpha = 0.26f),
-                            0.90f to Color.Black.copy(alpha = 0.12f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-                )
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
