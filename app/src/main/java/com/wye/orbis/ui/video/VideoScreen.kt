@@ -511,20 +511,27 @@ private fun HeroCarousel(
                     ) { onOpenDetail(hero.brief.mediaType, hero.brief.tmdbId) },
             ) {
                 // 仅背景图做视差：宽度放大到 1.3 倍防露边，前景 logo/评分/简介全速跟随分页器
-                RemoteImage(
-                    url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath),
-                    contentDescription = hero.brief.title,
+                val backdropUrl = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .requiredWidth(pageWidth * 1.3f)
                         .fillMaxHeight()
                         .graphicsLayer {
                             translationX = -pageOffset * pageWidthPx * 0.3f
-                        },
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    backgroundColor = Color(0xFF0B0B0C),
-                )
+                        }
+                        .background(Color(0xFF0B0B0C)),
+                ) {
+                    if (!backdropUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current).data(backdropUrl).crossfade(200).build(),
+                            contentDescription = hero.brief.title,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
                 // 顶部状态栏压暗
                 Box(
                     Modifier.fillMaxSize().background(
