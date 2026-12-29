@@ -27,8 +27,9 @@ class VideoLibraryStore(private val context: Context) {
         val WATCHED = stringSetPreferencesKey("watched_keys")
     }
 
-    private val listType = object : TypeToken<List<WatchProgress>>() {}.type
-    private val favoriteType = object : TypeToken<List<VideoFavorite>>() {}.type
+    // 不用匿名 TypeToken<List<...>>() {}：R8 会裁掉匿名子类的泛型签名，改用运行时参数化构造
+    private val listType = TypeToken.getParameterized(List::class.java, WatchProgress::class.java).type
+    private val favoriteType = TypeToken.getParameterized(List::class.java, VideoFavorite::class.java).type
 
     val progressList: Flow<List<WatchProgress>> = context.videoLibraryDataStore.data.map { prefs ->
         val raw = prefs[Keys.PROGRESS] ?: return@map emptyList()
