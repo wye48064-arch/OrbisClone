@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -48,7 +49,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.VideoBrief
-import com.wye.orbis.data.video.genreNames
 import com.wye.orbis.data.video.imageUrl
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
@@ -164,7 +164,41 @@ fun RemoteImage(
     }
 }
 
-/** 海报卡：2:3 海报 + 右上角评分角标 + 片名 + 年份 · 类型 */
+/** 评分金色（星标 / 分数 / Hero 小徽章） */
+val RatingGold = Color(0xFFFFD166)
+
+/** 分类 / 筛选胶囊：选中态蓝字 + 深蓝底 + 蓝色描边，未选中深灰底细边 */
+@Composable
+fun VideoCategoryPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg = if (selected) SystemBlue.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f)
+    val borderColor = if (selected) SystemBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.10f)
+    val textColor = if (selected) SystemBlue else LabelPrimary
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .scaleClickable(onClick = onClick)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(50))
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 海报卡：2:3 海报 + 右下角金色评分角标 + 片名 + 年份 · 电影/剧集 */
 @Composable
 fun PosterCard(
     brief: VideoBrief,
@@ -179,22 +213,22 @@ fun PosterCard(
                 url = imageUrl(imageBase, "w342", brief.posterPath),
                 contentDescription = brief.title,
                 modifier = Modifier.fillMaxSize(),
-                corner = 10.dp,
+                corner = 12.dp,
             )
             val score = formatScore(brief.score)
             if (score != null) {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.BottomEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.68f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.66f))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SfIcon(systemName = "star.fill", contentDescription = null, tint = Color.White, size = 8.dp)
+                    SfIcon(systemName = "star.fill", contentDescription = null, tint = RatingGold, size = 9.dp)
                     Spacer(Modifier.width(2.dp))
-                    Text(score, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text(score, color = RatingGold, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -239,13 +273,15 @@ fun SectionHeader(
             letterSpacing = (-0.2).sp,
         )
         Spacer(Modifier.weight(1f))
-        if (trailingText != null && onTrailingClick != null) {
+        if (trailingText != null) {
             Text(
-                text = trailingText,
+                text = "$trailingText ›",
                 color = LabelSecondary,
                 fontSize = 14.sp,
                 modifier = Modifier
-                    .scaleClickable(onClick = onTrailingClick)
+                    .then(
+                        if (onTrailingClick != null) Modifier.scaleClickable(onClick = onTrailingClick) else Modifier,
+                    )
                     .padding(horizontal = 4.dp, vertical = 6.dp),
             )
         }
@@ -340,21 +376,28 @@ fun formatClock(ms: Long): String {
 /** S01 · E10 */
 fun episodeCode(season: Int, episode: Int): String = String.format(Locale.US, "S%02d · E%02d", season, episode)
 
-/** 海报卡副标题：年份 · 类型（无类型名时用 电影/剧集） */
-fun briefSubtitle(brief: VideoBrief): String {
-    val genre = genreNames(brief.mediaType, brief.genreIds).firstOrNull()
-    val type = genre ?: brief.mediaType.label
-    return listOf(brief.year, type).filter { it.isNotBlank() }.joinToString(" · ")
-}
+/** 海报卡副标题：年份 · 电影/剧集 */
+fun briefSubtitle(brief: VideoBrief): String =
+    listOf(brief.year, brief.mediaType.label).filter { it.isNotBlank() }.joinToString(" · ")
 
 /** 详情页元信息行：时长 · 日期 · 清晰度 */
-fun detailMetaLine(runtimeMinutes: Int?, releaseDate: String?, year: String): String {
+fun detailMetaLine(
+    runtimeMinutes: Int?,
+    releaseDate: String?,
+    year: String,
+    mediaInfo: MediaInfoCards? = null,
+): String {
     val parts = mutableListOf<String>()
     formatRuntime(runtimeMinutes)?.let { parts.add(it) }
     formatDateZh(releaseDate)?.let { parts.add(it) } ?: run {
         if (year.isNotBlank()) parts.add("${year}年")
     }
     parts.add("高清")
+    // SDR / 帧率 / 大小：只有接了播放源、读到 Media3 轨道信息后才追加，不编造
+    mediaInfo?.video?.forEach { row ->
+        val value = row.value.trim()
+        if (value.isNotEmpty() && row.label in listOf("SDR", "帧率", "大小")) parts.add(value)
+    }
     return parts.joinToString(" · ")
 }
 

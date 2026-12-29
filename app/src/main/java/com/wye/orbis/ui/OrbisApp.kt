@@ -42,6 +42,7 @@ import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.video.VideoCategoryScreen
 import com.wye.orbis.ui.video.VideoDetailScreen
 import com.wye.orbis.ui.video.VideoPlayerScreen
+import com.wye.orbis.ui.video.VideoFavoritesScreen
 import com.wye.orbis.ui.video.VideoScreen
 import com.wye.orbis.ui.video.VideoSearchScreen
 import com.wye.orbis.ui.video.VideoSettingsScreen
@@ -105,6 +106,7 @@ fun OrbisApp() {
                             navController.navigate(Routes.videoCategory(category))
                         },
                         onOpenSettings = { navController.navigate(Routes.VIDEO_SETTINGS) },
+                        onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
                         onPlay = { request ->
                             app.container.pendingPlayback = request
                             navController.navigate(Routes.VIDEO_PLAYER)
@@ -165,6 +167,9 @@ fun OrbisApp() {
                     VideoDetailScreen(
                         onBack = { navController.popBackStack() },
                         onOpenSearch = { navController.navigate(Routes.VIDEO_SEARCH) { launchSingleTop = true } },
+                        onOpenDetail = { mediaType, tmdbId ->
+                            navController.navigate(Routes.videoDetail(mediaType, tmdbId)) { launchSingleTop = true }
+                        },
                         onPlay = { request ->
                             app.container.pendingPlayback = request
                             navController.navigate(Routes.VIDEO_PLAYER)
@@ -176,6 +181,14 @@ fun OrbisApp() {
                     arguments = listOf(navArgument(Routes.ARG_CATEGORY_KEY) { type = NavType.StringType }),
                 ) {
                     VideoCategoryScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenDetail = { mediaType, tmdbId ->
+                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        },
+                    )
+                }
+                composable(Routes.VIDEO_FAVORITES) {
+                    VideoFavoritesScreen(
                         onBack = { navController.popBackStack() },
                         onOpenDetail = { mediaType, tmdbId ->
                             navController.navigate(Routes.videoDetail(mediaType, tmdbId))

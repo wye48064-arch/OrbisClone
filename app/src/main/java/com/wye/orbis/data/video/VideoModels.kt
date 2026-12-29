@@ -85,6 +85,16 @@ data class VideoDetail(
     val seasons: List<TvSeasonSummary>,
     val numberOfEpisodes: Int?,
     val fromSeed: Boolean = false,
+    val imdbId: String? = null,
+    val cast: List<VideoCast> = emptyList(),
+    val similar: List<VideoBrief> = emptyList(),
+)
+
+/** 演职人员（TMDB credits.cast） */
+data class VideoCast(
+    val name: String,
+    val character: String,
+    val profilePath: String? = null,
 )
 
 /** 继续观看用的单条进度（DataStore JSON 持久化） */
@@ -128,6 +138,7 @@ data class PlaybackRequest(
     val seasonNumber: Int,
     val episodes: List<TvEpisode>,
     val episodeIndex: Int,
+    val fromStart: Boolean = false,
 )
 
 /** 已看 / 进度标记 key 约定 */
@@ -198,23 +209,84 @@ fun imageUrl(imageBase: String, size: String, path: String?): String? {
     return base + sized + p.trimStart('/')
 }
 
-/** TMDB 电影 / 剧集类型 id -> 中文名（列表接口只给 genre_ids，用来显示「年份 · 类型」） */
-private val MovieGenreNames = mapOf(
-    28 to "动作", 12 to "冒险", 16 to "动画", 35 to "喜剧", 80 to "犯罪", 99 to "纪录", 18 to "剧情",
-    10751 to "家庭", 14 to "奇幻", 36 to "历史", 27 to "恐怖", 10402 to "音乐", 9648 to "悬疑",
-    10749 to "爱情", 878 to "科幻", 10770 to "电视电影", 53 to "惊悚", 10752 to "战争", 37 to "西部",
+/** 分类页排序方式 */
+enum class VideoSort(val key: String, val label: String, val movieSort: String, val tvSort: String) {
+    Popular("popular", "热度", "popularity.desc", "popularity.desc"),
+    Rating("rating", "评分", "vote_average.desc", "vote_average.desc"),
+    Newest("newest", "最新", "primary_release_date.desc", "first_air_date.desc");
+
+    fun tmdbSort(isTv: Boolean): String = if (isTv) tvSort else movieSort
+
+    companion object {
+        fun from(key: String?): VideoSort? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** 分类页筛选用类型（中文名） */
+data class GenreOption(val id: Int, val name: String)
+
+/** TMDB 电影类型 id -> 中文名（全量 19 个官方类型） */
+val MovieGenreOptions: List<GenreOption> = listOf(
+    GenreOption(28, "动作"),
+    GenreOption(12, "冒险"),
+    GenreOption(16, "动画"),
+    GenreOption(35, "喜剧"),
+    GenreOption(80, "犯罪"),
+    GenreOption(99, "纪录"),
+    GenreOption(18, "剧情"),
+    GenreOption(10751, "家庭"),
+    GenreOption(14, "奇幻"),
+    GenreOption(36, "历史"),
+    GenreOption(27, "恐怖"),
+    GenreOption(10402, "音乐"),
+    GenreOption(9648, "悬疑"),
+    GenreOption(10749, "爱情"),
+    GenreOption(878, "科幻"),
+    GenreOption(10770, "电视电影"),
+    GenreOption(53, "惊悚"),
+    GenreOption(10752, "战争"),
+    GenreOption(37, "西部"),
 )
 
-private val TvGenreNames = mapOf(
-    10759 to "动作冒险", 16 to "动画", 35 to "喜剧", 80 to "犯罪", 99 to "纪录", 18 to "剧情", 10751 to "家庭",
-    10762 to "儿童", 9648 to "悬疑", 10763 to "新闻", 10764 to "真人秀", 10765 to "科幻奇幻", 10766 to "肥皂剧",
-    10767 to "脱口秀", 10768 to "战争政治", 37 to "西部",
+/** TMDB 剧集类型 id -> 中文名（全量 16 个官方类型） */
+val TvGenreOptions: List<GenreOption> = listOf(
+    GenreOption(10759, "动作冒险"),
+    GenreOption(16, "动画"),
+    GenreOption(35, "喜剧"),
+    GenreOption(80, "犯罪"),
+    GenreOption(99, "纪录"),
+    GenreOption(18, "剧情"),
+    GenreOption(10751, "家庭"),
+    GenreOption(10762, "儿童"),
+    GenreOption(9648, "悬疑"),
+    GenreOption(10763, "新闻"),
+    GenreOption(10764, "真人秀"),
+    GenreOption(10765, "科幻奇幻"),
+    GenreOption(10766, "肥皂剧"),
+    GenreOption(10767, "脱口秀"),
+    GenreOption(10768, "战争政治"),
+    GenreOption(37, "西部"),
 )
+
+private val MovieGenreNames: Map<Int, String> = MovieGenreOptions.associate { it.id to it.name }
+private val TvGenreNames: Map<Int, String> = TvGenreOptions.associate { it.id to it.name }
 
 fun genreNames(mediaType: MediaType, genreIds: List<Int>): List<String> {
     val map = if (mediaType == MediaType.Movie) MovieGenreNames else TvGenreNames
     return genreIds.mapNotNull { map[it] }
 }
+
+/** 分类页可选的类型列表：剧集分类用剧集类型，其余用电影类型 */
+fun genreOptionsFor(category: VideoCategory): List<GenreOption> =
+    if (category == VideoCategory.TvPopular) TvGenreOptions else MovieGenreOptions
+
+fun genreNameOf(category: VideoCategory, genreId: Int?): String? =
+    genreId?.let { id -> genreOptionsFor(category).firstOrNull { it.id == id }?.name }
+        ?: genreId?.let { id -> (MovieGenreOptions + TvGenreOptions).firstOrNull { it.id == id }?.name }
+
+/** 各分类的默认排序（高分为评分，其余为热度） */
+fun defaultSortFor(category: VideoCategory): VideoSort =
+    if (category == VideoCategory.MovieTopRated) VideoSort.Rating else VideoSort.Popular
 
 /** 首页请求结果 */
 data class VideoHomeResult(

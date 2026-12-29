@@ -1,10 +1,15 @@
 package com.wye.orbis.ui.video
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,11 +31,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,15 +50,20 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +79,8 @@ import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.TvEpisode
 import com.wye.orbis.data.video.TvSeasonSummary
+import com.wye.orbis.data.video.VideoBrief
+import com.wye.orbis.data.video.VideoCast
 import com.wye.orbis.data.video.VideoDetail
 import com.wye.orbis.data.video.VideoFavorite
 import com.wye.orbis.data.video.VideoSourceConfig
@@ -89,6 +103,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** 媒体信息卡一行（视频 / 音频轨道），只有接了播放源读到 Media3 轨道后才会有数据 */
+data class MediaTrackRow(val label: String, val value: String)
+
+/** 媒体信息双卡：视频 / 音频；没接播放源时为 null，整区隐藏不编造 */
+data class MediaInfoCards(
+    val video: List<MediaTrackRow> = emptyList(),
+    val audio: List<MediaTrackRow> = emptyList(),
+)
+
 data class VideoDetailUiState(
     val loading: Boolean = true,
     val detail: VideoDetail? = null,
@@ -102,6 +125,7 @@ data class VideoDetailUiState(
     val isWatched: Boolean = false,
     val watchedKeys: Set<String> = emptySet(),
     val progress: WatchProgress? = null,
+    val mediaInfo: MediaInfoCards? = null,
 )
 
 class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle) : AndroidViewModel(app) {
@@ -219,6 +243,11 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
         load()
     }
 
+    fun refreshSeason() {
+        val season = _uiState.value.selectedSeason ?: return
+        loadSeason(season)
+    }
+
     fun toggleFavorite() {
         val detail = _uiState.value.detail ?: return
         viewModelScope.launch {
@@ -243,42 +272,110 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
         viewModelScope.launch { container.videoLibraryStore.setWatched(key, target) }
     }
 
-    /** 组装播放请求：剧集优先续播上次看到的那一集，否则播放当前选中的集 */
-    fun buildPlaybackRequest(): PlaybackRequest? {
+    /** 剧集「更多」：把当前季全部集标记为已看 / 取消已看 */
+    fun toggleSeasonWatched() {
+        val s = _uiState.value
+        val season = s.selectedSeason ?: return
+        val eps = s.episodes
+        if (eps.isEmpty()) return
+        val keys = eps.map { episodeWatchedKey(tmdbId, season, it.episodeNumber) }
+        val allWatched = keys.all { s.watchedKeys.contains(it) }
+        viewModelScope.launch {
+            keys.forEach { key -> container.videoLibraryStore.setWatched(key, !allWatched) }
+        }
+    }
+
+    /**
+     * 组装播放请求：剧集优先续播上次看到的那一集，否则播放当前选中的集。
+     * fromStart = true 时忽略已存进度从 0 播放（重播）。
+     */
+    fun buildPlaybackRequest(fromStart: Boolean = false): PlaybackRequest? {
         val s = _uiState.value
         val d = s.detail ?: return null
         return if (mediaType == MediaType.Tv) {
             val season = s.selectedSeason ?: 1
             val list = s.episodes
-            val progress = s.progress?.takeIf { p ->
+            val progress = if (!fromStart) s.progress?.takeIf { p ->
                 p.mediaType == MediaType.Tv.key && p.seasonNumber == season && p.episodeNumber > 0 &&
-                    list.any { it.episodeNumber == p.episodeNumber }
+                    (list.isEmpty() || list.any { it.episodeNumber == p.episodeNumber })
+            } else {
+                null
             }
-            val targetEp = progress?.episodeNumber ?: s.selectedEpisode
+            val targetEp = if (fromStart) s.selectedEpisode else (progress?.episodeNumber ?: s.selectedEpisode)
             val episodes = if (list.isNotEmpty()) {
                 list
             } else {
                 listOf(TvEpisode(season, targetEp, "第 $targetEp 集", d.overview, null, null, null, null))
             }
             val index = episodes.indexOfFirst { it.episodeNumber == targetEp }.let { if (it < 0) 0 else it }
-            PlaybackRequest(mediaType, tmdbId, d.title, d.posterPath, d.backdropPath, season, episodes, index)
+            PlaybackRequest(
+                mediaType = mediaType,
+                tmdbId = tmdbId,
+                title = d.title,
+                posterPath = d.posterPath,
+                backdropPath = d.backdropPath,
+                seasonNumber = season,
+                episodes = episodes,
+                episodeIndex = index,
+                fromStart = fromStart,
+            )
         } else {
             val ep = TvEpisode(0, 0, d.title, d.overview, d.backdropPath, d.runtimeMinutes, d.releaseDate, d.score)
-            PlaybackRequest(mediaType, tmdbId, d.title, d.posterPath, d.backdropPath, 0, listOf(ep), 0)
+            PlaybackRequest(
+                mediaType = mediaType,
+                tmdbId = tmdbId,
+                title = d.title,
+                posterPath = d.posterPath,
+                backdropPath = d.backdropPath,
+                seasonNumber = 0,
+                episodes = listOf(ep),
+                episodeIndex = 0,
+                fromStart = fromStart,
+            )
         }
+    }
+
+    /** 点击剧照卡直接播放这一集 */
+    fun playEpisode(episodeNumber: Int): PlaybackRequest? {
+        _uiState.update { it.copy(selectedEpisode = episodeNumber) }
+        val s = _uiState.value
+        val d = s.detail ?: return null
+        if (mediaType != MediaType.Tv) return null
+        val season = s.selectedSeason ?: 1
+        val list = s.episodes
+        val episodes = if (list.isNotEmpty()) {
+            list
+        } else {
+            listOf(TvEpisode(season, episodeNumber, "第 $episodeNumber 集", d.overview, null, null, null, null))
+        }
+        val index = episodes.indexOfFirst { it.episodeNumber == episodeNumber }.let { if (it < 0) 0 else it }
+        return PlaybackRequest(
+            mediaType = mediaType,
+            tmdbId = tmdbId,
+            title = d.title,
+            posterPath = d.posterPath,
+            backdropPath = d.backdropPath,
+            seasonNumber = season,
+            episodes = episodes,
+            episodeIndex = index,
+        )
     }
 }
 
 /**
  * 详情页（整页跳转，非抽屉）：
  * 全屏背景 + clearlogo（没有则大标题字）+ 玻璃返回 / 搜索 / 更多
- * 评分分级、时长·日期·清晰度、类型、白色胶囊播放钮（有进度带填充）、已看/收藏、简介
- * 剧集：季选择器 + 集数胶囊 + 横向剧照卡（选中描边 / 已看打勾）
+ * ★评分 + 分级徽章、时长·日期·清晰度、类型中文、白色播放胶囊（带进度填充 + 已播时间）
+ * 图标排：重播 / 已看 / 收藏 / 评论（占位提示）；简介带 [片名·第x/y季·第x集] 前缀
+ * 剧集：季名下拉 + 左右箭头 + 更多、集数胶囊、剧照卡（选中描边 / 已看蓝勾 / 评分 / 进度）
+ * 演职人员、类似作品、外链胶囊、媒体信息双卡（未接源整区隐藏）
+ * 背景主色氛围全页延续 + 滚动视差，玻璃钮悬浮固定
  */
 @Composable
 fun VideoDetailScreen(
     onBack: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenDetail: (MediaType, Int) -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
 ) {
     val vm: VideoDetailViewModel = viewModel()
@@ -288,16 +385,52 @@ fun VideoDetailScreen(
     val detail = state.detail
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight = (screenHeight * 0.56f).coerceAtLeast(430.dp)
+    val context = LocalContext.current
 
-    val blurUrl = imageUrl(state.imageBase, "w780", detail?.backdropPath ?: detail?.posterPath)
     val sharpUrl = imageUrl(state.imageBase, "w1280", detail?.backdropPath ?: detail?.posterPath)
+    val blurUrl = imageUrl(state.imageBase, "w780", detail?.backdropPath ?: detail?.posterPath)
     val logoUrl = imageUrl(state.imageBase, "w500", detail?.logoPath)
+    val ambientUrl = imageUrl(state.imageBase, "w300", detail?.backdropPath ?: detail?.posterPath)
+
+    // 背景主色提取 -> 压暗氛围色（全页背景连续，不出现纯黑断层）
+    var ambientTarget by remember { mutableStateOf(AmbientFallback) }
+    LaunchedEffect(ambientUrl) {
+        extractAmbientColor(context, ambientUrl)?.let { ambientTarget = it }
+    }
+    val ambientColor by animateColorAsState(
+        targetValue = ambientTarget,
+        animationSpec = tween(durationMillis = 650),
+        label = "detailAmbient",
+    )
+    val ambientDeep = lerp(ambientColor, PureBlack, 0.55f)
 
     GlasmioBackdropHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
-            Box(Modifier.fillMaxSize().background(PureBlack)) {
-                // 背景主色氛围模糊：把整幅背景图放大 + 高斯模糊铺在内容后面，向下渐隐到纯黑，不断层
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PureBlack)
+                    .drawBehind {
+                        // 全页氛围底：顶部到 Hero 结束保持氛围主色，之后由氛围色 -> 深氛围色 -> 纯黑
+                        val heroFrac = (heroHeight.toPx() / size.height).coerceIn(0.25f, 0.75f)
+                        val holdFrac = (heroFrac + 0.06f).coerceAtMost(0.85f)
+                        val deepFrac = (holdFrac + 0.20f).coerceAtMost(0.97f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0f to ambientColor,
+                                    holdFrac to ambientColor,
+                                    deepFrac to ambientDeep,
+                                    1f to PureBlack,
+                                ),
+                                startY = 0f,
+                                endY = size.height,
+                            ),
+                        )
+                    },
+            ) {
+                // 背景主色氛围模糊层：整幅背景图放大 + 高斯模糊，随滚动做轻视差
                 if (blurUrl != null && detail != null) {
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current).data(blurUrl).crossfade(260).build(),
@@ -306,24 +439,25 @@ fun VideoDetailScreen(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .height(heroHeight + 160.dp)
-                            .blur(54.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            .height(heroHeight + 140.dp)
+                            .blur(52.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                             .graphicsLayer {
-                                alpha = 0.62f
+                                alpha = 0.42f
                                 scaleX = 1.3f
                                 scaleY = 1.3f
+                                translationY = scrollState.value * 0.25f
                             },
                     )
                     Box(
                         Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .height(heroHeight + 160.dp)
+                            .height(heroHeight + 140.dp)
                             .background(
                                 Brush.verticalGradient(
                                     0f to Color.Transparent,
-                                    0.45f to PureBlack.copy(alpha = 0.35f),
-                                    1f to PureBlack,
+                                    0.50f to ambientColor.copy(alpha = 0.35f),
+                                    1f to ambientColor,
                                 ),
                             ),
                     )
@@ -334,28 +468,32 @@ fun VideoDetailScreen(
                         message = state.error ?: "无法加载详情",
                         onRetry = vm::refresh,
                     )
-                    else -> Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scrollState),
-                    ) {
-                        DetailHero(
-                            detail = detail,
-                            sharpUrl = sharpUrl,
-                            logoUrl = logoUrl,
-                            heroHeight = heroHeight,
-                            scrollValue = scrollState.value,
-                        )
-                        DetailInfo(
-                            state = state,
-                            detail = detail,
-                            onPlay = { vm.buildPlaybackRequest()?.let(onPlay) },
-                            onToggleWatched = vm::toggleWatched,
-                            onToggleFavorite = vm::toggleFavorite,
-                        )
-                        if (detail.mediaType == MediaType.Tv) {
-                            val seasons = detail.seasons.filter { it.seasonNumber >= 1 }.ifEmpty { detail.seasons }
-                            if (seasons.isNotEmpty()) {
+                    else -> {
+                        val seasons = detail.seasons.filter { it.seasonNumber >= 1 }.ifEmpty { detail.seasons }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState),
+                        ) {
+                            DetailHero(
+                                detail = detail,
+                                sharpUrl = sharpUrl,
+                                logoUrl = logoUrl,
+                                heroHeight = heroHeight,
+                                scrollValue = scrollState.value,
+                                ambientColor = ambientColor,
+                            )
+                            DetailInfo(
+                                state = state,
+                                detail = detail,
+                                seasons = seasons,
+                                selectedSeason = state.selectedSeason,
+                                onPlay = { vm.buildPlaybackRequest()?.let(onPlay) },
+                                onReplay = { vm.buildPlaybackRequest(fromStart = true)?.let(onPlay) },
+                                onToggleWatched = vm::toggleWatched,
+                                onToggleFavorite = vm::toggleFavorite,
+                            )
+                            if (detail.mediaType == MediaType.Tv && seasons.isNotEmpty()) {
                                 val selectedSeason = state.selectedSeason ?: seasons.first().seasonNumber
                                 val seasonName = seasons.firstOrNull { it.seasonNumber == selectedSeason }?.name
                                     ?: "第 $selectedSeason 季"
@@ -366,16 +504,31 @@ fun VideoDetailScreen(
                                     seasonName = seasonName,
                                     onSelectSeason = vm::selectSeason,
                                     onSelectEpisode = vm::selectEpisode,
+                                    onPlayEpisode = { ep -> vm.playEpisode(ep)?.let(onPlay) },
+                                    onToggleSeasonWatched = vm::toggleSeasonWatched,
+                                    onRefreshSeason = vm::refreshSeason,
                                 )
                             }
+                            if (detail.cast.isNotEmpty()) {
+                                CastSection(cast = detail.cast, imageBase = state.imageBase)
+                            }
+                            if (detail.similar.isNotEmpty()) {
+                                SimilarSection(
+                                    items = detail.similar,
+                                    imageBase = state.imageBase,
+                                    onOpenDetail = onOpenDetail,
+                                )
+                            }
+                            ExternalLinksRow(detail)
+                            state.mediaInfo?.let { MediaInfoSection(it) }
+                            Spacer(Modifier.navigationBarsPadding().height(56.dp))
                         }
-                        Spacer(Modifier.navigationBarsPadding().height(56.dp))
                     }
                 }
             }
         },
         overlayContent = {
-            // 顶部玻璃按钮：返回 / 搜索 / 更多（直接叠在背景图上采样）
+            // 顶部玻璃按钮：返回 / 搜索 / 更多（固定在采样层上方，随滚动悬浮）
             Box(Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
@@ -443,6 +596,7 @@ private fun DetailHero(
     logoUrl: String?,
     heroHeight: Dp,
     scrollValue: Int,
+    ambientColor: Color,
 ) {
     Box(Modifier.fillMaxWidth().height(heroHeight).clipToBounds()) {
         if (sharpUrl != null) {
@@ -461,13 +615,16 @@ private fun DetailHero(
                     },
             )
         }
+        // 顶部轻压暗；底部渐隐隐入氛围主色（不是纯黑），与页面背景无缝衔接
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.30f),
                     0.28f to Color.Transparent,
-                    0.60f to Color.Transparent,
-                    1f to PureBlack,
+                    0.56f to Color.Transparent,
+                    0.76f to ambientColor.copy(alpha = 0.50f),
+                    0.90f to ambientColor.copy(alpha = 0.92f),
+                    1f to ambientColor,
                 ),
             ),
         )
@@ -504,44 +661,52 @@ private fun DetailHero(
 private fun DetailInfo(
     state: VideoDetailUiState,
     detail: VideoDetail,
+    seasons: List<TvSeasonSummary>,
+    selectedSeason: Int?,
     onPlay: () -> Unit,
+    onReplay: () -> Unit,
     onToggleWatched: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
     var introExpanded by rememberSaveable(detail.tmdbId) { mutableStateOf(false) }
+    var commentHintOpen by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 评分 + 分级
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val score = formatScore(detail.score)
-            if (score != null) {
-                SfIcon(systemName = "star.fill", contentDescription = null, tint = Color.White, size = 13.dp)
-                Spacer(Modifier.width(4.dp))
-                Text(score, color = LabelPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-            val cert = detail.certification
-            if (!cert.isNullOrBlank()) {
-                if (score != null) Spacer(Modifier.width(10.dp))
-                Box(
-                    Modifier
-                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(cert, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        // ★评分（金色）+ 分级徽章
+        val score = formatScore(detail.score)
+        val cert = detail.certification
+        if (score != null || !cert.isNullOrBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (score != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SfIcon(systemName = "star.fill", contentDescription = null, tint = RatingGold, size = 14.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(score, color = RatingGold, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (!cert.isNullOrBlank()) {
+                    if (score != null) Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(cert, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
+            Spacer(Modifier.height(10.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        // 时长 · 日期 · 清晰度
+        // 时长 · 日期 · 清晰度（SDR / 帧率 / 大小需播放源读到轨道后才显示，不编造）
         Text(
-            text = detailMetaLine(detail.runtimeMinutes, detail.releaseDate, detail.year),
+            text = detailMetaLine(detail.runtimeMinutes, detail.releaseDate, detail.year, state.mediaInfo),
             color = Color.White.copy(alpha = 0.86f),
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
         )
-        // 类型
+        // 类型中文
         if (detail.genres.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -571,7 +736,7 @@ private fun DetailInfo(
             contentAlignment = Alignment.Center,
         ) {
             if (hasProgress) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(SystemBlue))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(SystemBlue.copy(alpha = 0.30f)))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SfIcon(systemName = "play.fill", contentDescription = null, tint = PureBlack, size = 16.dp)
@@ -584,48 +749,64 @@ private fun DetailInfo(
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
-        // 已看 / 收藏
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(44.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(44.dp).scaleClickable(onClick = onToggleWatched),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(
-                    systemName = if (state.isWatched) "checkmark.circle.fill" else "checkmark.circle",
-                    contentDescription = "已看",
-                    tint = if (state.isWatched) SystemBlue else Color.White.copy(alpha = 0.85f),
-                    size = 26.dp,
-                )
-            }
-            Box(
-                modifier = Modifier.size(44.dp).scaleClickable(onClick = onToggleFavorite),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(
-                    systemName = if (state.isFavorite) "heart.fill" else "heart",
-                    contentDescription = "收藏",
-                    tint = if (state.isFavorite) SystemBlue else Color.White.copy(alpha = 0.85f),
-                    size = 26.dp,
-                )
-            }
+        if (hasProgress && progress != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "已播 ${formatClock(progress.positionMs)} · 共 ${formatClock(progress.durationMs)}",
+                color = LabelSecondary,
+                fontSize = 12.sp,
+            )
         }
-        Spacer(Modifier.height(6.dp))
-        // 简介
-        val overview = detail.overview.ifBlank { "暂无简介" }
+        Spacer(Modifier.height(14.dp))
+        // 图标排：重播 / 已看 / 收藏 / 评论
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
+        ) {
+            DetailAction(systemName = "arrow.counterclockwise", label = "重播", active = false, onClick = onReplay)
+            DetailAction(
+                systemName = if (state.isWatched) "checkmark.circle.fill" else "checkmark.circle",
+                label = "已看",
+                active = state.isWatched,
+                onClick = onToggleWatched,
+            )
+            DetailAction(
+                systemName = if (state.isFavorite) "heart.fill" else "heart",
+                label = "收藏",
+                active = state.isFavorite,
+                onClick = onToggleFavorite,
+            )
+            DetailAction(
+                systemName = "bubble.left",
+                label = "评论",
+                active = false,
+                onClick = { commentHintOpen = true },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        // 简介：[片名·第x/y季·第x集] 前缀
+        val prefix = if (detail.mediaType == MediaType.Tv && seasons.isNotEmpty()) {
+            val seasonIdx = seasons.indexOfFirst { it.seasonNumber == selectedSeason }.let { if (it < 0) 0 else it } + 1
+            "[${detail.title}·第${seasonIdx}/${seasons.size}季·第${state.selectedEpisode}集]"
+        } else {
+            "[${detail.title}]"
+        }
+        val overviewRest = detail.overview.ifBlank { "暂无简介" }
+        val overviewText = buildAnnotatedString {
+            withStyle(SpanStyle(color = Color.White.copy(alpha = 0.62f))) { append(prefix) }
+            append(" ")
+            withStyle(SpanStyle(color = Color.White.copy(alpha = 0.86f))) { append(overviewRest) }
+        }
         Column(Modifier.fillMaxWidth()) {
             Text(
-                text = overview,
-                color = Color.White.copy(alpha = 0.86f),
+                text = overviewText,
                 fontSize = 14.sp,
                 lineHeight = 21.sp,
                 maxLines = if (introExpanded) Int.MAX_VALUE else 4,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (overview.length > 90) {
+            if (overviewRest.length > 90) {
                 Text(
                     text = if (introExpanded) "收起" else "展开",
                     color = SystemBlue,
@@ -637,6 +818,59 @@ private fun DetailInfo(
                 )
             }
         }
+    }
+
+    if (commentHintOpen) {
+        AlertDialog(
+            onDismissRequest = { commentHintOpen = false },
+            containerColor = SurfaceElevated,
+            title = {
+                Text("评论暂未开放", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            },
+            text = {
+                Text(
+                    text = "还没有接入账号体系，评论功能先占位，接入后可以在这里查看和发表评论。",
+                    color = LabelSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { commentHintOpen = false }) {
+                    Text("知道了", color = SystemBlue, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DetailAction(
+    systemName: String,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(64.dp)
+            .scaleClickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        SfIcon(
+            systemName = systemName,
+            contentDescription = label,
+            tint = if (active) SystemBlue else Color.White.copy(alpha = 0.88f),
+            size = 25.dp,
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            color = if (active) SystemBlue else LabelSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+        )
     }
 }
 
@@ -650,23 +884,48 @@ private fun TvEpisodeSection(
     seasonName: String,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
+    onPlayEpisode: (Int) -> Unit,
+    onToggleSeasonWatched: () -> Unit,
+    onRefreshSeason: () -> Unit,
 ) {
     val episodes = state.episodes
     var seasonMenuOpen by remember { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
     val capsuleState = rememberLazyListState()
     val stillState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val tmdbId = state.detail?.tmdbId ?: 0
     val showWatchedAll = state.isWatched
+    val seasonIndex = seasons.indexOfFirst { it.seasonNumber == selectedSeason }.coerceAtLeast(0)
+    val allEpisodesWatched = episodes.isNotEmpty() && episodes.all { ep ->
+        showWatchedAll || state.watchedKeys.contains(episodeWatchedKey(tmdbId, selectedSeason, ep.episodeNumber))
+    }
 
     Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 左箭头：上一季
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .scaleClickable(enabled = seasonIndex > 0) {
+                        onSelectSeason(seasons[seasonIndex - 1].seasonNumber)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                SfIcon(
+                    systemName = "chevron.left",
+                    contentDescription = "上一季",
+                    tint = if (seasonIndex > 0) LabelPrimary else LabelPrimary.copy(alpha = 0.25f),
+                    size = 16.dp,
+                )
+            }
+            // 季名下拉
             Box {
                 Row(
-                    modifier = Modifier.scaleClickable { seasonMenuOpen = true }.padding(vertical = 6.dp),
+                    modifier = Modifier.scaleClickable { seasonMenuOpen = true }.padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(seasonName, color = LabelPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -694,6 +953,22 @@ private fun TvEpisodeSection(
                     }
                 }
             }
+            // 右箭头：下一季
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .scaleClickable(enabled = seasonIndex < seasons.lastIndex) {
+                        onSelectSeason(seasons[seasonIndex + 1].seasonNumber)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                SfIcon(
+                    systemName = "chevron.right",
+                    contentDescription = "下一季",
+                    tint = if (seasonIndex < seasons.lastIndex) LabelPrimary else LabelPrimary.copy(alpha = 0.25f),
+                    size = 16.dp,
+                )
+            }
             Spacer(Modifier.weight(1f))
             val countText = when {
                 state.episodesLoading -> "加载中…"
@@ -702,11 +977,46 @@ private fun TvEpisodeSection(
             }
             if (countText.isNotEmpty()) {
                 Text(countText, color = LabelSecondary, fontSize = 13.sp)
+                Spacer(Modifier.width(2.dp))
+            }
+            // 更多：标记本季已看 / 刷新本季
+            Box {
+                Box(
+                    modifier = Modifier.size(38.dp).scaleClickable { moreMenuOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon(systemName = "ellipsis", contentDescription = "本季更多", tint = LabelPrimary, size = 18.dp)
+                }
+                DropdownMenu(
+                    expanded = moreMenuOpen,
+                    onDismissRequest = { moreMenuOpen = false },
+                    containerColor = SurfaceElevated,
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (allEpisodesWatched) "取消本季已看" else "标记本季已看",
+                                color = LabelPrimary,
+                            )
+                        },
+                        onClick = {
+                            moreMenuOpen = false
+                            onToggleSeasonWatched()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("刷新本季", color = LabelPrimary) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onRefreshSeason()
+                        },
+                    )
+                }
             }
         }
 
         if (episodes.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             LazyRow(
                 state = capsuleState,
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -762,23 +1072,32 @@ private fun TvEpisodeSection(
                 itemsIndexed(episodes, key = { _, ep -> "still-${ep.episodeNumber}" }) { index, ep ->
                     val watched = showWatchedAll ||
                         state.watchedKeys.contains(episodeWatchedKey(tmdbId, ep.seasonNumber, ep.episodeNumber))
+                    val p = state.progress?.takeIf { prog ->
+                        prog.mediaType == MediaType.Tv.key &&
+                            prog.seasonNumber == ep.seasonNumber &&
+                            prog.episodeNumber == ep.episodeNumber &&
+                            prog.durationMs > 0
+                    }
+                    val progressFraction = p?.let {
+                        (it.positionMs.toFloat() / it.durationMs.toFloat()).coerceIn(0f, 1f)
+                    }
                     EpisodeStillCard(
                         episode = ep,
                         imageBase = state.imageBase,
                         selected = ep.episodeNumber == state.selectedEpisode,
                         watched = watched,
+                        progressFraction = progressFraction,
                         onClick = {
                             onSelectEpisode(ep.episodeNumber)
                             scope.launch {
                                 capsuleState.animateScrollToItem(index)
                                 stillState.animateScrollToItem(index)
                             }
+                            onPlayEpisode(ep.episodeNumber)
                         },
                     )
                 }
             }
-        } else if (!state.episodesLoading && state.detail?.fromSeed == true) {
-            // 种子兜底时 TMDB 不可用拿不到集数，这里不展示空壳占位
         }
     }
 }
@@ -789,6 +1108,7 @@ private fun EpisodeStillCard(
     imageBase: String,
     selected: Boolean,
     watched: Boolean,
+    progressFraction: Float?,
     onClick: () -> Unit,
 ) {
     Column(Modifier.width(232.dp).scaleClickable(onClick = onClick)) {
@@ -803,6 +1123,24 @@ private fun EpisodeStillCard(
             if (selected) {
                 Box(Modifier.matchParentSize().border(2.dp, Color.White, RoundedCornerShape(12.dp)))
             }
+            // 本集评分角标（左上）
+            val score = formatScore(episode.score)
+            if (score != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.64f))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SfIcon(systemName = "star.fill", contentDescription = null, tint = RatingGold, size = 9.dp)
+                    Spacer(Modifier.width(2.dp))
+                    Text(score, color = RatingGold, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            // 已看：蓝色圆底白勾（右上）
             if (watched) {
                 Box(
                     modifier = Modifier
@@ -810,10 +1148,24 @@ private fun EpisodeStillCard(
                         .padding(8.dp)
                         .size(22.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.62f)),
+                        .background(SystemBlue),
                     contentAlignment = Alignment.Center,
                 ) {
                     SfIcon(systemName = "checkmark", contentDescription = "已看", tint = Color.White, size = 11.dp)
+                }
+            }
+            // 本集观看进度条
+            if (progressFraction != null && progressFraction > 0.005f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.30f)),
+                ) {
+                    Box(Modifier.fillMaxWidth(progressFraction).fillMaxHeight().background(Color.White))
                 }
             }
         }
@@ -836,6 +1188,215 @@ private fun EpisodeStillCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/* ------------------------------ 演职人员 ------------------------------ */
+
+@Composable
+private fun CastSection(cast: List<VideoCast>, imageBase: String) {
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+        SectionHeader(title = "演职人员")
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsIndexed(cast) { _, person ->
+                Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.size(64.dp).clip(CircleShape).background(SurfaceElevated),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val url = imageUrl(imageBase, "w185", person.profilePath)
+                        if (url != null) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(180).build(),
+                                contentDescription = person.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            SfIcon(
+                                systemName = "person.fill",
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.45f),
+                                size = 26.dp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = person.name,
+                        color = LabelPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 15.sp,
+                    )
+                    val role = person.character.ifBlank { "演员" }
+                    Text(
+                        text = role,
+                        color = LabelSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (person.character.isNotBlank()) {
+                        Text(
+                            text = "演员",
+                            color = LabelSecondary.copy(alpha = 0.72f),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------ 类似作品 ------------------------------ */
+
+@Composable
+private fun SimilarSection(
+    items: List<VideoBrief>,
+    imageBase: String,
+    onOpenDetail: (MediaType, Int) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+        val cardWidth = ((maxWidth - 40.dp - 20.dp) / 3).coerceAtLeast(96.dp)
+        Column {
+            SectionHeader(title = "类似作品")
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(items, key = { _, b -> "${b.mediaType.key}-${b.tmdbId}" }) { _, brief ->
+                    PosterCard(
+                        brief = brief,
+                        imageBase = imageBase,
+                        onClick = { onOpenDetail(brief.mediaType, brief.tmdbId) },
+                        modifier = Modifier.width(cardWidth),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------ 外链胶囊：豆瓣 / IMDb / TheMovieDb ------------------------------ */
+
+@Composable
+private fun ExternalLinksRow(detail: VideoDetail) {
+    val context = LocalContext.current
+    val links = remember(detail.tmdbId, detail.title, detail.imdbId, detail.mediaType) {
+        buildList {
+            if (detail.title.isNotBlank()) {
+                add(
+                    "豆瓣" to
+                        "https://search.douban.com/movie/subject_search?search_text=${Uri.encode(detail.title)}",
+                )
+            }
+            val imdb = detail.imdbId?.takeIf { it.isNotBlank() }
+            if (imdb != null) {
+                add("IMDb" to "https://www.imdb.com/title/$imdb/")
+            }
+            if (detail.tmdbId > 0) {
+                add("TheMovieDb" to "https://www.themoviedb.org/${detail.mediaType.key}/${detail.tmdbId}")
+            }
+        }
+    }
+    if (links.isEmpty()) return
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 22.dp),
+    ) {
+        itemsIndexed(links) { _, link ->
+            val label = link.first
+            val url = link.second
+            Text(
+                text = label,
+                color = LabelPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .scaleClickable {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.07f))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+/* ------------------------------ 媒体信息双卡（未接播放源整区隐藏） ------------------------------ */
+
+@Composable
+private fun MediaInfoSection(info: MediaInfoCards) {
+    if (info.video.isEmpty() && info.audio.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
+        SectionHeader(title = "媒体信息")
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (info.video.isNotEmpty()) {
+                item(key = "video") {
+                    MediaInfoCard(title = "视频", rows = info.video, modifier = Modifier.width(232.dp))
+                }
+            }
+            if (info.audio.isNotEmpty()) {
+                item(key = "audio") {
+                    MediaInfoCard(title = "音频", rows = info.audio, modifier = Modifier.width(232.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaInfoCard(
+    title: String,
+    rows: List<MediaTrackRow>,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .padding(14.dp),
+    ) {
+        Text(title, color = LabelPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        rows.forEach { row ->
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(row.label, color = LabelSecondary, fontSize = 12.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = row.value,
+                    color = LabelPrimary.copy(alpha = 0.9f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
