@@ -11,6 +11,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +48,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,9 +62,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +103,6 @@ import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,8 +110,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.absoluteValue
 import kotlin.math.pow
 
 /** 无主色可提取时的兜底氛围色（深暖灰，不纯黑） */
@@ -261,7 +267,7 @@ fun VideoScreen(
     }
     val ambientColor by animateColorAsState(
         targetValue = ambientTarget,
-        animationSpec = tween(durationMillis = 650),
+        animationSpec = tween(durationMillis = 600),
         label = "heroAmbient",
     )
     // 整页唯一一层连续背景：Hero 主色从顶部一路平滑渐变到屏幕底部纯黑，不再按 Hero 高度分段
@@ -289,6 +295,7 @@ fun VideoScreen(
                                 imageBase = state.imageBase,
                                 heroHeight = heroHeight,
                                 pagerState = heroPagerState,
+                                pageScrollInProgress = listState.isScrollInProgress,
                                 onOpenDetail = onOpenDetail,
                             )
                         }
@@ -496,37 +503,100 @@ private fun HeroCarousel(
     imageBase: String,
     heroHeight: Dp,
     pagerState: PagerState,
+    pageScrollInProgress: Boolean,
     onOpenDetail: (MediaType, Int) -> Unit,
 ) {
     if (heroes.isEmpty()) return
 
-    // 自动轮播：拖动中暂停，每 6.5 秒切下一页
+    val context = LocalContext.current
+    var isTouching by remember { mutableStateOf(false) }
+    val pageScrollState = rememberUpdatedState(pageScrollInProgress)
+
+    // 5 秒无操作自动滑到下一页：手指按住、分页滑动或页面纵向滚动时暂停并重新计时；
+    // 离开影库 Tab（切 Tab 或进详情）时本页离场，LaunchedEffect 取消，自动轮播停止。
     LaunchedEffect(heroes.size, pagerState) {
-        if (heroes.size > 1) {
-            while (true) {
-                delay(6500)
-                if (!pagerState.isScrollInProgress) {
-                    val next = (pagerState.currentPage + 1) % heroes.size
-                    pagerState.animateScrollToPage(next)
-                }
+        if (heroes.size <= 1) return@LaunchedEffect
+        while (true) {
+            // 先等交互完全结束（手指离开、分页与页面都不在滚动）
+            snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value }
+                .first { !it }
+            // 连续空闲 5 秒才自动翻页；期间任何触摸 / 滚动都会打断并重新计时
+            val interrupted = withTimeoutOrNull(5000L) {
+                snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value }
+                    .first { it }
+            }
+            if (interrupted == null) {
+                val next = (pagerState.currentPage + 1) % heroes.size
+                pagerState.animateScrollToPage(next)
             }
         }
     }
 
-    Box(Modifier.fillMaxWidth().height(heroHeight)) {
-        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+    // 预加载当前页与前后相邻页的 Hero 背景图（w1280），快速连滑 / 自动轮播时下一页已就绪不白闪
+    val density = LocalDensity.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    val targetWidth = with(density) { screenWidthDp.roundToPx() }.coerceAtLeast(1)
+    val targetHeight = with(density) { heroHeight.roundToPx() }.coerceAtLeast(1)
+    LaunchedEffect(heroes, imageBase, pagerState.currentPage, targetWidth, targetHeight) {
+        val count = heroes.size
+        if (count == 0) return@LaunchedEffect
+        val current = pagerState.currentPage.coerceIn(0, count - 1)
+        val indices = if (count == 1) {
+            listOf(0)
+        } else {
+            listOf(
+                current,
+                (current + 1) % count,
+                (current + 2) % count,
+                (current - 1 + count) % count,
+            ).distinct()
+        }
+        val loader = context.imageLoader
+        indices.forEach { idx ->
+            val hero = heroes[idx]
+            val url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
+            if (url != null) {
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .size(targetWidth, targetHeight)
+                        .build(),
+                )
+            }
+            val logoUrl = imageUrl(imageBase, "w500", hero.logoPath)
+            if (logoUrl != null) {
+                loader.enqueue(ImageRequest.Builder(context).data(logoUrl).size(420, 128).build())
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heroHeight)
+            .pointerInput(Unit) {
+                // 记录手指是否按住 Hero：仅观察不消费，不影响 Pager 滑动与点击
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    isTouching = true
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        isTouching = false
+                    }
+                }
+            },
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            // 左右各预组合一页，相邻页图片 / logo 提前加载，滑入时不会白闪
+            beyondViewportPageCount = 1,
+        ) { page ->
             val hero = heroes[page]
-            val distance = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                .absoluteValue.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        // 滑动淡入 + 轻微缩放
-                        alpha = 1f - 0.55f * distance
-                        scaleX = 1.02f - 0.02f * distance
-                        scaleY = 1.02f - 0.02f * distance
-                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
