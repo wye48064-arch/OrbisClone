@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -515,7 +516,7 @@ private fun HeroCarousel(
                     contentDescription = hero.brief.title,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .width(pageWidth * 1.3f)
+                        .requiredWidth(pageWidth * 1.3f)
                         .fillMaxHeight()
                         .graphicsLayer {
                             translationX = -pageOffset * pageWidthPx * 0.3f
