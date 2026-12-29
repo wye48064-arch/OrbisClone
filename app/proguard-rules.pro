@@ -12,6 +12,19 @@
 # 保留注解与泛型签名，Compose / Navigation 运行时依赖
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,Exceptions
 
+# Gson 官方保活规则：R8 会裁掉匿名 TypeToken 子类的泛型签名，导致运行时
+# IllegalStateException: TypeToken must be created with a type argument；整包保留 Gson 与带 @SerializedName 的字段
+-keep class com.google.gson.** { *; }
+-keep,allowobfuscation,allowshrinking class com.google.gson.reflect.TypeToken
+-keep,allowobfuscation,allowshrinking class * extends com.google.gson.reflect.TypeToken
+-keep class * extends com.google.gson.reflect.TypeToken { *; }
+-keep class * implements com.google.gson.TypeAdapterFactory
+-keep class * implements com.google.gson.JsonSerializer
+-keep class * implements com.google.gson.JsonDeserializer
+-keepclassmembers,allowobfuscation class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+
 # 影库：Gson 反射序列化的模型 / DataStore 里存的进度、收藏 / Retrofit 接口
 -keep class com.wye.orbis.data.video.** { *; }
 -keep class com.wye.orbis.OrbisApplication { *; }
@@ -20,8 +33,7 @@
 # ViewModel 由默认 Factory 反射构造
 -keep class com.wye.orbis.ui.video.*ViewModel { <init>(...); }
 
-# Gson TypeToken 匿名子类 & Retrofit 动态代理
--keep class * extends com.google.gson.reflect.TypeToken { *; }
+# Retrofit 动态代理
 -keep interface com.wye.orbis.data.video.TmdbApi { *; }
 -dontwarn okhttp3.**, okio.**, retrofit2.**, org.conscrypt.**, org.bouncycastle.**, org.openjsse.**
 -dontwarn javax.annotation.**, kotlinx.coroutines.**
