@@ -165,9 +165,13 @@ class VideoSettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-/** 影库数据源设置（影库内部页面，不动全局设置）：服务地址 / 图片域名 / 填 Key 切官方（Key 加密存本机） */
+/**
+ * 影库设置页（同一份页面两处复用，不写重复实现）：
+ * - showDataSource = true：影库数据源设置（服务地址 / 图片域名 / 填 Key 切官方），下面保留播放设置；
+ * - showDataSource = false：全局设置-影视播放，只展示完整播放设置项（全部即时持久化到同一份 VideoSettingsStore）。
+ */
 @Composable
-fun VideoSettingsScreen(onBack: () -> Unit) {
+fun VideoSettingsScreen(onBack: () -> Unit, showDataSource: Boolean = true) {
     val vm: VideoSettingsViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
 
@@ -192,7 +196,7 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "影视数据源",
+                    text = if (showDataSource) "影视数据源" else "影视播放",
                     color = LabelPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -203,62 +207,64 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
 
-            // 官方 API 开关
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("使用 TMDB 官方 API", color = LabelPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(3.dp))
-                    Text("关闭时走免密钥代理；开启后使用你填写的 Key", color = LabelSecondary, fontSize = 12.sp)
+            if (showDataSource) {
+                // 官方 API 开关
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("使用 TMDB 官方 API", color = LabelPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(3.dp))
+                        Text("关闭时走免密钥代理；开启后使用你填写的 Key", color = LabelSecondary, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = state.officialMode,
+                        onCheckedChange = vm::onOfficialChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = SystemBlue,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                    )
                 }
-                Switch(
-                    checked = state.officialMode,
-                    onCheckedChange = vm::onOfficialChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = SystemBlue,
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
-                        uncheckedBorderColor = Color.Transparent,
-                    ),
-                )
-            }
 
-            if (!state.officialMode) {
+                if (!state.officialMode) {
+                    SettingField(
+                        label = "服务地址（免密钥代理）",
+                        value = state.serverUrl,
+                        onValueChange = vm::onServerChange,
+                        placeholder = VideoSourceConfig.DEFAULT_SERVER_URL,
+                        keyboardType = KeyboardType.Uri,
+                    )
+                } else {
+                    SettingField(
+                        label = "官方接口地址",
+                        value = VideoSourceConfig.OFFICIAL_BASE,
+                        onValueChange = {},
+                        enabled = false,
+                        keyboardType = KeyboardType.Uri,
+                    )
+                    SettingField(
+                        label = "TMDB API Key（仅加密保存在本机）",
+                        value = state.apiKey,
+                        onValueChange = vm::onApiKeyChange,
+                        placeholder = "API Key 或 Read Access Token",
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardType = KeyboardType.Password,
+                    )
+                }
+
                 SettingField(
-                    label = "服务地址（免密钥代理）",
-                    value = state.serverUrl,
-                    onValueChange = vm::onServerChange,
-                    placeholder = VideoSourceConfig.DEFAULT_SERVER_URL,
+                    label = "图片域名",
+                    value = state.imageBase,
+                    onValueChange = vm::onImageBaseChange,
+                    placeholder = VideoSourceConfig.DEFAULT_IMAGE_BASE,
                     keyboardType = KeyboardType.Uri,
                 )
-            } else {
-                SettingField(
-                    label = "官方接口地址",
-                    value = VideoSourceConfig.OFFICIAL_BASE,
-                    onValueChange = {},
-                    enabled = false,
-                    keyboardType = KeyboardType.Uri,
-                )
-                SettingField(
-                    label = "TMDB API Key（仅加密保存在本机）",
-                    value = state.apiKey,
-                    onValueChange = vm::onApiKeyChange,
-                    placeholder = "API Key 或 Read Access Token",
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardType = KeyboardType.Password,
-                )
             }
-
-            SettingField(
-                label = "图片域名",
-                value = state.imageBase,
-                onValueChange = vm::onImageBaseChange,
-                placeholder = VideoSourceConfig.DEFAULT_IMAGE_BASE,
-                keyboardType = KeyboardType.Uri,
-            )
 
             // 播放设置（即时生效、持久化；后台音频播放与自动画中画互斥，优先画中画）
             Text(
@@ -346,37 +352,39 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
                 onChange = vm::onBackgroundAudioChange,
             )
 
-            val message = state.message
-            if (message != null) {
-                Text(
-                    text = message,
-                    color = if (state.isError) SystemRed else SystemBlue,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
-                )
-            }
+            if (showDataSource) {
+                val message = state.message
+                if (message != null) {
+                    Text(
+                        text = message,
+                        color = if (state.isError) SystemRed else SystemBlue,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                    )
+                }
 
-            Spacer(Modifier.height(14.dp))
-            WhiteCapsuleButton(
-                text = "保存",
-                onClick = vm::save,
-                modifier = Modifier.padding(horizontal = 20.dp),
-                enabled = state.loaded,
-            )
-            Spacer(Modifier.height(10.dp))
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "恢复默认",
-                    color = SystemBlue,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .scaleClickable(onClick = vm::resetDefaults)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                Spacer(Modifier.height(14.dp))
+                WhiteCapsuleButton(
+                    text = "保存",
+                    onClick = vm::save,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    enabled = state.loaded,
                 )
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "恢复默认",
+                        color = SystemBlue,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .scaleClickable(onClick = vm::resetDefaults)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(36.dp))
         }

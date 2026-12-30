@@ -1,0 +1,163 @@
+package com.wye.orbis
+
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 离线可读崩溃日志 + 原生崩溃面包屑。
+ *
+ * 崩溃线程里只做同步文件 I/O 并 fsync，绝不依赖协程/DataStore，保证进程被杀后下次启动仍能在
+ * 设置-查看上次崩溃日志里读到完整堆栈；原生崩溃（Java 层捕获不到）则通过播放面包屑兜底。
+ */
+object CrashLogger {
+    const val CRASH_FILE_NAME = "crash_last.txt"
+    const val BREADCRUMB_FILE_NAME = "playback_breadcrumb.txt"
+
+    @Volatile
+    private var currentOperation: String = ""
+
+    fun setOperation(operation: String?) {
+        currentOperation = operation?.trim().orEmpty()
+    }
+
+    fun clearOperation() {
+        currentOperation = ""
+    }
+
+    fun currentOperation(): String = currentOperation
+
+    private fun crashFile(context: Context): File = File(context.filesDir, CRASH_FILE_NAME)
+    private fun breadcrumbFile(context: Context): File = File(context.filesDir, BREADCRUMB_FILE_NAME)
+
+    fun readCrashLog(context: Context): String = runCatching {
+        crashFile(context).takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty()
+    }.getOrDefault("")
+
+    fun clearCrashLog(context: Context) {
+        runCatching { crashFile(context).delete() }
+    }
+
+    /** 同步写日志并 fsync；成功写入 Java 堆栈后清除面包屑，避免下次启动重复标记成原生崩溃 */
+    fun writeCrashLogSync(
+        context: Context,
+        throwable: Throwable,
+        thread: Thread = Thread.currentThread(),
+        source: String = "未捕获异常",
+    ): Boolean {
+        val text = buildCrashLog(context, throwable, thread, source)
+        val ok = writeTextSync(crashFile(context), text)
+        if (ok) clearPlaybackBreadcrumb(context)
+        return ok
+    }
+
+    private fun buildCrashLog(
+        context: Context,
+        throwable: Throwable,
+        thread: Thread,
+        source: String,
+    ): String = buildString {
+        append("时间：")
+        append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.getDefault()).format(Date()))
+        append('\n')
+        append("App版本：")
+        append(appVersion(context))
+        append('\n')
+        append("触发来源：")
+        append(source.ifBlank { "未捕获异常" })
+        append('\n')
+        append("当前操作：")
+        append(currentOperation.ifBlank { "无（可能处于启动阶段）" })
+        append('\n')
+        append("设备：")
+        append("${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        append('\n')
+        append("ABI：")
+        append(Build.SUPPORTED_ABIS.joinToString())
+        append('\n')
+        append("线程：")
+        append("${thread.name} (id=${thread.id})")
+        append("\n\n")
+        append("异常：")
+        append("${throwable.javaClass.name}: ${throwable.message.orEmpty()}")
+        append("\n\n完整堆栈：\n")
+        append(Log.getStackTraceString(throwable))
+        append('\n')
+    }
+
+    private fun appVersion(context: Context): String = runCatching {
+        val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+        "${pkg.versionName} (${pkg.longVersionCode})"
+    }.getOrDefault("未知")
+
+    /** 播放过程面包屑：开始初始化播放器 / 服务已启动 / 首帧已渲染 */
+    fun recordPlaybackBreadcrumb(context: Context, step: String, detail: String = currentOperation()) {
+        val text = buildString {
+            append("time=")
+            append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.getDefault()).format(Date()))
+            append('\n')
+            append("step=")
+            append(step)
+            append('\n')
+            append("detail=")
+            append(detail.ifBlank { "无" })
+            append('\n')
+        }
+        writeTextSync(breadcrumbFile(context), text)
+    }
+
+    fun clearPlaybackBreadcrumb(context: Context) {
+        runCatching { breadcrumbFile(context).takeIf { it.exists() }?.delete() }
+    }
+
+    /**
+     * App 启动时调用：如果上次进程在播放中途消失且没留下 Java 堆栈（大概率是原生崩溃/系统杀进程），
+     * 在 crash_last.txt 顶部补上「上次疑似原生崩溃，停在：xxx」。
+     */
+    fun inspectPreviousSession(context: Context) {
+        val raw = runCatching {
+            breadcrumbFile(context).takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty()
+        }.getOrDefault("")
+        if (raw.isBlank()) return
+        val fields = raw.lineSequence().mapNotNull { line ->
+            val idx = line.indexOf('=')
+            if (idx <= 0) null else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+        }.toMap()
+        val step = fields["step"].orEmpty().ifBlank { "未知步骤" }
+        val time = fields["time"].orEmpty()
+        val detail = fields["detail"].orEmpty()
+
+        val notice = buildString {
+            append("【上次疑似原生崩溃】\n")
+            append("上次疑似原生崩溃，停在：")
+            append(step)
+            if (time.isNotBlank()) append("（记录时间：$time）")
+            append('\n')
+            if (detail.isNotBlank() && detail != "无") {
+                append("播放信息：")
+                append(detail)
+                append('\n')
+            }
+            append("说明：未捕获到 Java 异常，进程可能在播放初始化/解码/渲染过程中被原生库或系统终止。\n\n")
+        }
+        val existing = readCrashLog(context)
+        val content = if (existing.isBlank()) notice else notice + existing
+        writeTextSync(crashFile(context), content)
+        clearPlaybackBreadcrumb(context)
+    }
+
+    private fun writeTextSync(file: File, text: String): Boolean = runCatching {
+        file.parentFile?.mkdirs()
+        FileOutputStream(file, false).use { output ->
+            output.write(text.toByteArray(Charsets.UTF_8))
+            output.flush()
+            runCatching { output.fd.sync() }
+        }
+        true
+    }.getOrDefault(false)
+}

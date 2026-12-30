@@ -23,6 +23,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.wye.orbis.CrashLogger
 import com.wye.orbis.MainActivity
 import com.wye.orbis.R
 
@@ -141,6 +142,7 @@ class VideoPlaybackService : Service() {
                 runCatching { stopSelf() }
                 return START_NOT_STICKY
             }
+            CrashLogger.recordPlaybackBreadcrumb(applicationContext, "服务已启动")
             updateSessionSafe()
             START_STICKY
         } catch (t: Throwable) {

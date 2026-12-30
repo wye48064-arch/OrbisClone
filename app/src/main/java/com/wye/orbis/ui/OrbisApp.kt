@@ -38,6 +38,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.wye.orbis.CrashLogger
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.VideoPlayKernel
@@ -56,6 +57,7 @@ import com.wye.orbis.ui.home.HomeScreen
 import com.wye.orbis.ui.navigation.OrbisTab
 import com.wye.orbis.ui.navigation.Routes
 import com.wye.orbis.ui.search.SearchScreen
+import com.wye.orbis.ui.settings.CrashLogScreen
 import com.wye.orbis.ui.settings.SettingsGroup
 import com.wye.orbis.ui.settings.SettingsGroupScreen
 import com.wye.orbis.ui.settings.SettingsScreen
@@ -84,6 +86,16 @@ fun OrbisApp() {
     // 统一播放入口：设置里选了「外部播放器」且有直链时先调起已装播放器；
     // 没有可用外部播放器 / 当前内容无直链时 Toast 提示并回退内置 ExoPlayer 播放页
     fun handlePlay(request: PlaybackRequest) {
+        val clickedEpisode = request.episodes.getOrNull(request.episodeIndex)
+        CrashLogger.setOperation(
+            buildString {
+                append("点击播放：影片=${request.title}")
+                append("，源=${request.sourceId}")
+                if (clickedEpisode != null) {
+                    append("，集数=第${clickedEpisode.seasonNumber}季第${clickedEpisode.episodeNumber}集")
+                }
+            },
+        )
         scope.launch {
             val prefs = runCatching { app.container.videoSettingsStore.playerPrefs.first() }
                 .getOrDefault(VideoPlayerPrefs())
@@ -212,7 +224,11 @@ fun OrbisApp() {
                         onOpenGroup = { group -> navController.navigate(Routes.settingsGroup(group.id)) },
                         onOpenAudioSources = { navController.navigate(Routes.AUDIO_SOURCES) },
                         onOpenVideoSources = { navController.navigate(Routes.VIDEO_SOURCES) },
+                        onOpenCrashLog = { navController.navigate(Routes.CRASH_LOG) },
                     )
+                }
+                composable(Routes.CRASH_LOG) {
+                    CrashLogScreen(onBack = { navController.popBackStack() })
                 }
                 composable(
                     route = Routes.SETTINGS_GROUP,

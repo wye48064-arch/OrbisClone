@@ -1,9 +1,13 @@
 package com.wye.orbis
 
+import android.app.AlarmManager
 import android.app.Application
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.wye.orbis.data.audio.MusicLibraryStore
 import com.wye.orbis.data.audio.MusicRepository
@@ -18,80 +22,147 @@ import com.wye.orbis.data.video.VideoSettingsStore
 import com.wye.orbis.data.video.VideoSourceResolver
 import com.wye.orbis.data.video.VideoSourceStore
 import com.wye.orbis.playback.MusicPlayback
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
-import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class OrbisApplication : Application() {
     lateinit var container: AppContainer
         private set
 
+    private var previousCrashHandler: Thread.UncaughtExceptionHandler? = null
+    private var crashHandlerInstalled = false
+    private val handlingCrash = AtomicBoolean(false)
+
+    override fun attachBaseContext(base: Context?) {
+        super.attachBaseContext(base)
+        // 最早时机装崩溃处理器：Application.onCreate / ContentProvider / 播放器原生初始化前就能兜住
+        if (!isCrashProcess()) {
+            installCrashHandler()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 崩溃展示页跑在 :crash 独立进程，这个进程里不做任何初始化
-        if (currentProcessName()?.endsWith(":crash") == true) return
+        if (isCrashProcess()) return
 
-        installCrashHandler()
+        // 上次进程如果死在播放中途且没留下 Java 堆栈，补一条「疑似原生崩溃」记录
+        runCatching { CrashLogger.inspectPreviousSession(this) }
+
         try {
             container = AppContainer(this)
         } catch (t: Throwable) {
-            showCrashAndExit(t)
+            handleFatalCrash(Thread.currentThread(), t, "启动初始化异常", handToPrevious = false)
         }
     }
 
     private fun installCrashHandler() {
-        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
-            saveCrashLog(throwable)
-            launchCrashScreen(throwable)
-            Process.killProcess(Process.myPid())
-            kotlin.system.exitProcess(10)
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
+        previousCrashHandler = oldHandler
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            handleFatalCrash(thread, throwable, "未捕获异常", handToPrevious = true)
         }
     }
 
-    private fun showCrashAndExit(t: Throwable) {
-        saveCrashLog(t)
-        launchCrashScreen(t)
-        try {
-            Thread.sleep(800)
-        } catch (_: InterruptedException) {
+    /**
+     * 统一致命异常出口：同步写日志(fsync) -> 直接拉起崩溃页 + AlarmManager 300ms 兜底拉起 -> 再转交旧 handler / 杀进程。
+     * 协程异常也走这里（source = "协程异常"），保证播放页协程崩溃同样能留下日志并弹出崩溃页。
+     */
+    fun handleFatalCrash(
+        thread: Thread,
+        throwable: Throwable,
+        source: String = "未捕获异常",
+        handToPrevious: Boolean = false,
+    ) {
+        if (!handlingCrash.compareAndSet(false, true)) {
+            if (handToPrevious) {
+                runCatching { previousCrashHandler?.uncaughtException(thread, throwable) }
+            }
+            return
+        }
+        runCatching { CrashLogger.writeCrashLogSync(this, throwable, thread, source) }
+        runCatching { launchCrashScreen(throwable) }
+        runCatching { Thread.sleep(150) }
+
+        if (handToPrevious) {
+            // 不吞掉系统/第三方此前安装的默认 handler，交给它按原流程上报
+            val old = previousCrashHandler
+            if (old != null) {
+                runCatching { old.uncaughtException(thread, throwable) }
+            }
         }
         Process.killProcess(Process.myPid())
+        kotlin.system.exitProcess(10)
     }
 
-    private fun saveCrashLog(t: Throwable) {
-        try {
-            File(filesDir, "crash_last.txt").writeText(Log.getStackTraceString(t))
-        } catch (_: Throwable) {
-        }
+    /** 播放页 / ViewModel 的协程统一挂这个 handler */
+    fun coroutineExceptionHandler(): CoroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        handleFatalCrash(Thread.currentThread(), throwable, "协程异常", handToPrevious = false)
     }
 
-    private fun launchCrashScreen(t: Throwable) {
-        try {
-            val intent = Intent(this, CrashActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
-                )
-                putExtra(CrashActivity.EXTRA_STACK, Log.getStackTraceString(t))
+    private fun launchCrashScreen(throwable: Throwable) {
+        val fullLog = CrashLogger.readCrashLog(this)
+            .ifBlank { Log.getStackTraceString(throwable) }
+        val intent = buildCrashIntent(fullLog)
+
+        // 第一次尝试：直接 startActivity（App 还处于前台时通常立即生效）
+        runCatching { startActivity(intent) }
+            .onFailure { Log.w(TAG, "direct launch CrashActivity failed", it) }
+
+        // 第二次尝试：PendingIntent + AlarmManager 延迟 300ms，
+        // 主进程随后被杀、或后台启动被系统拦截时仍由系统 AlarmManager 拉起 :crash 进程
+        runCatching {
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                CRASH_ALARM_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return@runCatching
+            val triggerAt = SystemClock.elapsedRealtime() + 300L
+            val scheduled = runCatching {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+            }.isSuccess
+            if (!scheduled) {
+                // 部分系统未给精确闹钟权限，退回普通闹钟确保仍能拉起崩溃页
+                alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
             }
-            startActivity(intent)
-            Thread.sleep(500)
-        } catch (_: Throwable) {
-        }
+        }.onFailure { Log.w(TAG, "schedule CrashActivity alarm failed", it) }
     }
+
+    private fun buildCrashIntent(fullLog: String): Intent = Intent(this, CrashActivity::class.java).apply {
+        addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION,
+        )
+        putExtra(CrashActivity.EXTRA_STACK, fullLog)
+        putExtra(CrashActivity.EXTRA_FROM_HANDLER, true)
+    }
+
+    private fun isCrashProcess(): Boolean = currentProcessName()?.endsWith(":crash") == true
 
     private fun currentProcessName(): String? = try {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             Application.getProcessName()
         } else {
             null
         }
     } catch (_: Throwable) {
         null
+    }
+
+    companion object {
+        private const val TAG = "OrbisCrash"
+        private const val CRASH_ALARM_REQUEST_CODE = 0x4f524249
     }
 }
 

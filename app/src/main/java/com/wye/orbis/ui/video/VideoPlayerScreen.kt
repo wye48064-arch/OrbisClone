@@ -118,6 +118,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.wye.orbis.CrashLogger
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.PlaybackRequest
@@ -138,6 +139,7 @@ import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -200,9 +202,11 @@ data class PlayerUiState(
  */
 @OptIn(UnstableApi::class)
 class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
-    private val container = (app as OrbisApplication).container
+    private val orbisApp = app as OrbisApplication
+    private val container = orbisApp.container
     private val store = container.videoLibraryStore
     private val resolver = container.videoSourceResolver
+    private val crashHandler = orbisApp.coroutineExceptionHandler()
 
     private val _uiState = MutableStateFlow(PlayerUiState(request = container.pendingPlayback))
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -221,13 +225,14 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         VideoPlaybackHolder.onNext = { playNext() }
         VideoPlaybackHolder.onPrev = { playPrev() }
-        viewModelScope.launch {
+        runCatching { CrashLogger.recordPlaybackBreadcrumb(app, "开始初始化播放器", CrashLogger.currentOperation()) }
+        viewModelScope.launch(crashHandler) {
             container.videoSettingsStore.playerPrefs.collect { prefs ->
                 _uiState.update { it.copy(prefs = prefs) }
             }
         }
         // 等首帧设置读出后再起播：默认画面比例 / 默认播放速度 / 记忆进度 / 片头片尾时长都按设置生效
-        viewModelScope.launch {
+        viewModelScope.launch(crashHandler) {
             val firstPrefs = runCatching { container.videoSettingsStore.playerPrefs.first() }.getOrNull()
             if (firstPrefs != null) {
                 _uiState.update { it.copy(prefs = firstPrefs) }
@@ -246,7 +251,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // 进度轮询：进度条 / 缓冲条 / 播放信息实时更新 + 周期保存继续观看
-        viewModelScope.launch {
+        viewModelScope.launch(crashHandler) {
             while (isActive) {
                 delay(350)
                 val p = exoPlayer ?: continue
@@ -285,7 +290,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         autoNextJob = null
         saveProgress()
         loadJob?.cancel()
-        loadJob = viewModelScope.launch {
+        loadJob = viewModelScope.launch(crashHandler) {
             try {
             _uiState.update {
                 it.copy(
@@ -343,6 +348,16 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 (saved.durationMs <= 0 || saved.positionMs < saved.durationMs - 5000)
             val startPosition = seekToMs ?: if (canResume) saved!!.positionMs else 0L
 
+            // 面包屑：播放初始化真正开始前先同步落盘，原生崩溃也能知道停在哪一步、哪部影片
+            val operation = buildString {
+                append("影片=${request.title}")
+                append("，源=${request.sourceId}")
+                append("，集数=${episodeCode(episode.seasonNumber, episode.episodeNumber)}")
+                if (episode.name.isNotBlank()) append(" ${episode.name}")
+            }
+            CrashLogger.setOperation(operation)
+            CrashLogger.recordPlaybackBreadcrumb(orbisApp, "开始初始化播放器", operation)
+
             val exo = VideoPlaybackHolder.ensure(getApplication())
             // 同一 ExoPlayer 复用：切集/换线路只换 MediaItem，不重建播放器与音频焦点
             playerListener?.let { runCatching { exo.removeListener(it) } }
@@ -394,6 +409,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
                 override fun onPlayerError(error: PlaybackException) {
                     if (exoPlayer !== exo) return
+                    CrashLogger.clearPlaybackBreadcrumb(orbisApp)
                     _uiState.update {
                         it.copy(
                             error = "播放失败（${error.errorCodeName}）",
@@ -401,6 +417,11 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                             isBuffering = false,
                         )
                     }
+                }
+
+                override fun onRenderedFirstFrame() {
+                    if (exoPlayer !== exo) return
+                    CrashLogger.recordPlaybackBreadcrumb(orbisApp, "首帧已渲染", operation)
                 }
 
                 override fun onTracksChanged(tracks: Tracks) {
@@ -501,7 +522,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val request = state.request ?: return
         val episode = request.episodes.getOrNull(state.episodeIndex) ?: return
         val duration = state.durationMs
-        container.applicationScope.launch {
+        container.applicationScope.launch(crashHandler) {
             store.setWatched(watchedKeyFor(request.mediaType, request.tmdbId, episode.seasonNumber, episode.episodeNumber), true)
             if (state.prefs.rememberProgress) {
                 store.saveProgress(buildProgress(request, episode, duration, duration))
@@ -517,7 +538,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (hasNextEpisode() && state.prefs.autoNext) {
             autoNextJob?.cancel()
-            autoNextJob = viewModelScope.launch {
+            autoNextJob = viewModelScope.launch(crashHandler) {
                 for (n in 5 downTo 1) {
                     _uiState.update { it.copy(autoNextCountdown = n, ended = false) }
                     delay(1000)
@@ -560,7 +581,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val dur = p?.duration?.let { if (it != C.TIME_UNSET && it > 0) it else null } ?: state.durationMs
         if (pos <= 0 && dur <= 0) return
         val progress = buildProgress(request, episode, pos, dur)
-        container.applicationScope.launch { store.saveProgress(progress) }
+        container.applicationScope.launch(crashHandler) { store.saveProgress(progress) }
     }
 
     fun togglePlay() {
@@ -686,7 +707,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         sleepAtEpisodeEnd = false
         val label = "${minutes} 分钟后暂停"
         _uiState.update { it.copy(sleepTimerLabel = label) }
-        sleepJob = viewModelScope.launch {
+        sleepJob = viewModelScope.launch(crashHandler) {
             delay(minutes * 60_000L)
             exoPlayer?.pause()
             saveProgress()
@@ -756,7 +777,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             val dur = p?.duration?.let { if (it != C.TIME_UNSET && it > 0) it else null } ?: state.durationMs
             if (episode != null && state.prefs.rememberProgress && (pos > 0 || dur > 0)) {
                 val progress = buildProgress(request, episode, pos, dur)
-                container.applicationScope.launch { store.saveProgress(progress) }
+                container.applicationScope.launch(crashHandler) { store.saveProgress(progress) }
             }
         }
         playerListener?.let { runCatching { exoPlayer?.removeListener(it) } }
@@ -767,6 +788,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         VideoPlaybackHolder.onPrev = null
         VideoPlaybackService.stop(getApplication())
         VideoPlaybackHolder.release()
+        CrashLogger.clearPlaybackBreadcrumb(orbisApp)
         super.onCleared()
     }
 }
@@ -786,6 +808,8 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val player by vm.playerState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val orbisApp = remember(context) { context.applicationContext as? OrbisApplication }
+    val crashContext = remember(orbisApp) { orbisApp?.coroutineExceptionHandler() ?: EmptyCoroutineContext }
     val density = LocalDensity.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1039,7 +1063,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             PixelCopy.request(win, Rect(0, 0, w, h), bmp, { result ->
                 if (result == PixelCopy.SUCCESS) {
-                    scope.launch(Dispatchers.IO) {
+                    scope.launch(crashContext + Dispatchers.IO) {
                         val ok = saveBitmapToGallery(context, bmp)
                         bmp.recycle()
                         withContext(Dispatchers.Main) { showHint(if (ok) "已保存" else "保存失败") }
@@ -1214,7 +1238,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             horizontalPreviewMs = null
                             horizontalDeltaText = ""
                             if (mode == 2 || mode == 3) {
-                                scope.launch {
+                                scope.launch(crashContext) {
                                     delay(800)
                                     verticalIndicator = null
                                 }
@@ -1225,7 +1249,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             horizontalPreviewMs = null
                             horizontalDeltaText = ""
                             if (mode == 2 || mode == 3) {
-                                scope.launch {
+                                scope.launch(crashContext) {
                                     delay(800)
                                     verticalIndicator = null
                                 }

@@ -4,9 +4,8 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
-import android.os.Bundle
 import android.graphics.Color
+import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -15,16 +14,15 @@ import android.widget.TextView
 
 /**
  * 崩溃日志页（运行在独立进程 :crash，主进程崩溃退出后仍能显示堆栈）。
- * 用于定位启动闪退，纯原生 View 实现，不依赖 Compose / 任何第三方库。
+ * 用于定位闪退，纯原生 View 实现，不依赖 Compose / 任何第三方库。
  */
 class CrashActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val stack = intent.getStringExtra(EXTRA_STACK).orEmpty()
-        val info = "设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-            "ABI：${Build.SUPPORTED_ABIS.joinToString()}\n\n"
-        val full = info + stack
+        val passed = intent.getStringExtra(EXTRA_STACK).orEmpty()
+        val fromFile = runCatching { CrashLogger.readCrashLog(this) }.getOrDefault("")
+        val full = passed.ifBlank { fromFile }.ifBlank { "未找到崩溃日志（crash_last.txt 为空）" }
 
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
@@ -43,9 +41,13 @@ class CrashActivity : Activity() {
         val copy = Button(this).apply {
             text = "复制全部日志"
             setOnClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("orbis_crash", full))
-                text = "已复制，可直接粘贴发送"
+                runCatching {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("orbis_crash", full))
+                    text = "已复制，可直接粘贴发送"
+                }.onFailure {
+                    text = "复制失败，请手动长按选择"
+                }
             }
         }
         val scroll = ScrollView(this)
@@ -65,5 +67,6 @@ class CrashActivity : Activity() {
 
     companion object {
         const val EXTRA_STACK = "stack"
+        const val EXTRA_FROM_HANDLER = "from_handler"
     }
 }

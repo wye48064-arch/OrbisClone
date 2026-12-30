@@ -62,7 +62,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -579,7 +578,7 @@ private fun SourceSwitcherCapsule(
     val menuHeight = menuFixedChrome + sourceListHeight
     val itemCount = 3 + 1 + imported.size + (if (showImportEntry) 1 else 0) + 1
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(expanded) {
         if (expanded) {
@@ -601,6 +600,12 @@ private fun SourceSwitcherCapsule(
         onExpandedChange = onExpandedChange,
         itemCount = itemCount,
         heightOverride = menuHeight,
+        // 收起动画真正结束、Popup 与玻璃采样层都随组合销毁后再跳转，避免图标/玻璃层滞留内页
+        onClosed = {
+            val action = pendingNavigation
+            pendingNavigation = null
+            action?.invoke()
+        },
         anchor = { open ->
             GlasmioButton(onClick = open) {
                 SfIcon(
@@ -628,14 +633,11 @@ private fun SourceSwitcherCapsule(
             }
         },
     ) { backdrop, close ->
-        // 进内页前先完整关闭菜单，避免菜单残影被带进新页面
+        // 进内页前先完整关闭菜单，等收起动画结束（onClosed 回调）再跳转，避免菜单残影/玻璃层被带进新页面
         fun closeThenNavigate(action: () -> Unit) {
+            pendingNavigation = action
             close()
             onExpandedChange(false)
-            scope.launch {
-                delay(300)
-                action()
-            }
         }
         // 顶部三项固定不滚动
         GlasmioMenuItem(

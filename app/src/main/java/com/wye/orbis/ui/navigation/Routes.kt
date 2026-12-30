@@ -9,6 +9,7 @@ import com.wye.orbis.data.video.VideoCategory
 object Routes {
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val CRASH_LOG = "settings/crash_log"
     const val ARG_GROUP_ID = "groupId"
     const val SETTINGS_GROUP = "settings/group/{$ARG_GROUP_ID}"
 

@@ -46,6 +46,7 @@ fun SettingsScreen(
     onOpenGroup: (SettingsGroup) -> Unit,
     onOpenAudioSources: () -> Unit,
     onOpenVideoSources: () -> Unit,
+    onOpenCrashLog: () -> Unit = {},
 ) {
     OrbisGlassPage {
         Column(
@@ -81,6 +82,17 @@ fun SettingsScreen(
                         symbolName = "music.note",
                         title = "音源管理",
                         onClick = onOpenAudioSources,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        thickness = 0.5.dp,
+                        color = Separator,
+                    )
+                    // 崩溃日志入口：崩溃页没弹出来时，重开 App 也能从这里把完整堆栈发出来
+                    SettingsLinkRow(
+                        symbolName = "doc.text",
+                        title = "查看上次崩溃日志",
+                        onClick = onOpenCrashLog,
                     )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 56.dp),
