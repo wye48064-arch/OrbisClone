@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
@@ -40,7 +43,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.ui.components.OrbisGlassPage
-import com.wye.orbis.ui.components.OrbisTopBar
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.LabelTertiary
@@ -140,7 +142,29 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .imePadding(),
         ) {
-            OrbisTopBar(title = "影视数据源", onBack = onBack)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VideoGlassIconButton(
+                    systemName = "chevron.backward",
+                    contentDescription = "返回",
+                    onClick = onBack,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "影视数据源",
+                    color = LabelPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Spacer(Modifier.height(8.dp))
 
             // 官方 API 开关

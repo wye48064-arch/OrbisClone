@@ -480,6 +480,7 @@ fun VideoCategoryScreen(
                         contentDescription = "返回",
                         onClick = onBack,
                     )
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = state.category.title,
                         color = LabelPrimary,
@@ -489,6 +490,7 @@ fun VideoCategoryScreen(
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(10.dp))
                     VideoGlassIconButton(
                         systemName = "gearshape",
                         contentDescription = "设置",

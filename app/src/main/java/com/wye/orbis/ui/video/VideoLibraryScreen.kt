@@ -271,6 +271,7 @@ fun VideoLibraryScreen(
                     contentDescription = "返回",
                     onClick = onBack,
                 )
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = state.sourceName.ifBlank { "资源库" },
                     color = LabelPrimary,

@@ -1,8 +1,11 @@
 package com.wye.orbis.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -94,10 +97,12 @@ fun OrbisApp() {
                 navController = navController,
                 startDestination = OrbisTab.Home.route,
                 modifier = Modifier.fillMaxSize(),
-                enterTransition = { fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                exitTransition = { fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                popEnterTransition = { fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                popExitTransition = { fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                // 全局淡入淡出：进入页 250ms 淡入，退出页保持不透明垫底；返回时下面那页保持不透明，当前页 250ms 淡出。
+                // 两边不再同时半透明，避免转场时双页叠影。
+                enterTransition = { fadeIn(animationSpec = tween(durationMillis = 250)) },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { fadeOut(animationSpec = tween(durationMillis = 250)) },
             ) {
                 composable(OrbisTab.Home.route) {
                     HomeScreen(
@@ -188,25 +193,20 @@ fun OrbisApp() {
                             defaultValue = ""
                         },
                     ),
+                    // 详情页淡入淡出 250ms：进入仅详情页缩放淡入（首页保持不透明），返回仅详情页缩放淡出（首页保持不透明）
                     enterTransition = {
                         scaleIn(
                             initialScale = 0.92f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                        ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                            animationSpec = tween(durationMillis = 250),
+                        ) + fadeIn(animationSpec = tween(durationMillis = 250))
                     },
-                    exitTransition = { fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                    popEnterTransition = { fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    exitTransition = { ExitTransition.None },
+                    popEnterTransition = { EnterTransition.None },
                     popExitTransition = {
                         scaleOut(
                             targetScale = 0.94f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                        ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                            animationSpec = tween(durationMillis = 250),
+                        ) + fadeOut(animationSpec = tween(durationMillis = 250))
                     },
                 ) {
                     VideoDetailScreen(

@@ -13,6 +13,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,8 +28,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -42,6 +47,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,19 +56,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -78,6 +88,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -85,6 +98,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Size
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.video.HeroItem
 import com.wye.orbis.data.video.MediaType
@@ -111,6 +125,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -313,6 +328,19 @@ fun VideoScreen(
     // Hero 轮播状态提升到页面：背景层视差、氛围色插值、自动翻页共享同一个 PagerState
     val heroPagerState = rememberPagerState(pageCount = { state.heroes.size })
 
+    // 页面被内页覆盖或切走时（NavBackStackEntry 离开 RESUMED），暂停 Hero 自动翻页；回来再恢复
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var pageResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            pageResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // 所有 Hero 页的主色（按 媒体:tmdbId 缓存）；滑动时按页面进度在相邻两页主色间实时线性插值，
     // 拖到一半正好是两页中间色，松手吸附过程中颜色随分页进度连续过渡
     val heroAmbientByKey = remember { mutableStateMapOf<String, Color>() }
@@ -364,6 +392,7 @@ fun VideoScreen(
                                     heroAmbientByKey = heroAmbientByKey,
                                     pagerState = heroPagerState,
                                     pageScrollInProgress = listState.isScrollInProgress,
+                                    pageVisible = pageResumed,
                                     onOpenDetail = onOpenDetail,
                                 )
                             }
@@ -453,10 +482,30 @@ private fun SourceSwitcherCapsule(
     val imported = state.importedSources
     val showImportEntry = imported.isEmpty()
     val itemCount = 3 + 1 + imported.size + (if (showImportEntry) 1 else 0) + 1
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    // GlasmioMenu 的内容高度由默认项高度推导：固定 4 项（刷新/资源库/观看记录/片源管理，各 44dp）
+    // + 分隔线区域 8.5dp + 玻璃上下内边距 20dp = 204.5dp；其余留给可滚动的源列表。
+    // 用 heightOverride 把整个菜单高度限制在屏高 60% 以内，源多时只滚动中间列表。
+    val menuFixedChrome = 204.5.dp
+    val sourceListMaxHeight = (screenHeight * 0.6f - menuFixedChrome).coerceAtLeast(44.dp)
+    val sourceListCount = 1 + imported.size + (if (showImportEntry) 1 else 0)
+    val sourceListHeight = minOf(44.dp * sourceListCount, sourceListMaxHeight)
+    val menuHeight = menuFixedChrome + sourceListHeight
+    val sourceScrollState = rememberScrollState()
+    val currentSourceRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            // 等菜单内容完成布局后，把当前源滚到列表可见区域
+            delay(120)
+            runCatching { currentSourceRequester.bringIntoView() }
+        }
+    }
     GlasmioMenu(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         itemCount = itemCount,
+        heightOverride = menuHeight,
         anchor = { open ->
             GlasmioButton(onClick = open) {
                 SfIcon(
@@ -484,6 +533,17 @@ private fun SourceSwitcherCapsule(
             }
         },
     ) { backdrop, close ->
+        // 进内页前先完整关闭菜单，避免菜单残影被带进新页面
+        fun closeThenNavigate(action: () -> Unit) {
+            close()
+            // 立即收起展开状态让 Popup 开始关闭，等动画结束后再跳转，避免带着菜单残影进新页面
+            expanded = false
+            scope.launch {
+                delay(280)
+                action()
+            }
+        }
+        // 顶部三项固定不滚动
         GlasmioMenuItem(
             "刷新首页",
             {
@@ -495,19 +555,13 @@ private fun SourceSwitcherCapsule(
         )
         GlasmioMenuItem(
             "资源库",
-            {
-                close()
-                onOpenLibrary()
-            },
+            { closeThenNavigate(onOpenLibrary) },
             systemName = "square.grid.2x2",
             backdrop = backdrop,
         )
         GlasmioMenuItem(
             "观看记录",
-            {
-                close()
-                onOpenHistory()
-            },
+            { closeThenNavigate(onOpenHistory) },
             systemName = "clock.arrow.circlepath",
             backdrop = backdrop,
         )
@@ -518,43 +572,56 @@ private fun SourceSwitcherCapsule(
                 .height(0.5.dp)
                 .background(Color.White.copy(alpha = 0.16f)),
         )
-        GlasmioMenuItem(
-            VideoSourceIds.TMDB_NAME,
-            {
-                close()
-                onSelectSource(VideoSourceIds.TMDB)
-            },
-            systemName = if (state.selectedSourceId == VideoSourceIds.TMDB) "checkmark" else "film",
-            backdrop = backdrop,
-        )
-        imported.forEach { source ->
+        // 只有源列表区域上下滚动；高度受屏高 60% 上限约束，当前源打开时滚到可见位置
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = sourceListMaxHeight)
+                .verticalScroll(sourceScrollState),
+        ) {
             GlasmioMenuItem(
-                source.name,
+                VideoSourceIds.TMDB_NAME,
                 {
                     close()
-                    onSelectSource(source.id)
+                    onSelectSource(VideoSourceIds.TMDB)
                 },
-                systemName = if (state.selectedSourceId == source.id) "checkmark" else "film",
+                systemName = if (state.selectedSourceId == VideoSourceIds.TMDB) "checkmark" else "film",
                 backdrop = backdrop,
-            )
-        }
-        if (showImportEntry) {
-            GlasmioMenuItem(
-                "导入片源…",
-                {
-                    close()
-                    onOpenSources()
+                modifier = if (state.selectedSourceId == VideoSourceIds.TMDB) {
+                    Modifier.bringIntoViewRequester(currentSourceRequester)
+                } else {
+                    Modifier
                 },
-                systemName = "square.and.arrow.down",
-                backdrop = backdrop,
             )
+            imported.forEach { source ->
+                GlasmioMenuItem(
+                    source.name,
+                    {
+                        close()
+                        onSelectSource(source.id)
+                    },
+                    systemName = if (state.selectedSourceId == source.id) "checkmark" else "film",
+                    backdrop = backdrop,
+                    modifier = if (state.selectedSourceId == source.id) {
+                        Modifier.bringIntoViewRequester(currentSourceRequester)
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+            if (showImportEntry) {
+                GlasmioMenuItem(
+                    "导入片源…",
+                    { closeThenNavigate(onOpenSources) },
+                    systemName = "square.and.arrow.down",
+                    backdrop = backdrop,
+                )
+            }
         }
+        // 底部固定入口
         GlasmioMenuItem(
             "片源管理",
-            {
-                close()
-                onOpenSources()
-            },
+            { closeThenNavigate(onOpenSources) },
             systemName = "slider.horizontal.3",
             backdrop = backdrop,
         )
@@ -662,6 +729,7 @@ private fun HeroCarousel(
     heroAmbientByKey: Map<String, Color>,
     pagerState: PagerState,
     pageScrollInProgress: Boolean,
+    pageVisible: Boolean,
     onOpenDetail: (VideoBrief) -> Unit,
 ) {
     if (heroes.isEmpty()) return
@@ -672,8 +740,8 @@ private fun HeroCarousel(
 
     // 5 秒无操作自动滑到下一页：手指按住、分页滑动或页面纵向滚动时暂停并重新计时；
     // 离开影库 Tab（切 Tab 或进详情）时本页离场，LaunchedEffect 取消，自动轮播停止。
-    LaunchedEffect(heroes.size, pagerState) {
-        if (heroes.size <= 1) return@LaunchedEffect
+    LaunchedEffect(heroes.size, pagerState, pageVisible) {
+        if (heroes.size <= 1 || !pageVisible) return@LaunchedEffect
         while (true) {
             // 先等交互完全结束（手指离开、分页与页面都不在滚动）
             snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value }
@@ -772,6 +840,7 @@ private fun HeroCarousel(
                     ) { onOpenDetail(hero.brief) },
             ) {
                 val pageWidthPx = constraints.maxWidth.toFloat()
+                val isThirdParty = hero.brief.sourceId != VideoSourceIds.TMDB
                 // 背景图：1.3 倍屏宽（requiredWidth 不受父约束截断，超出部分由页面 clipToBounds 裁掉）防止视差移动露边；
                 // Crop + TopCenter 保住横版 backdrop 的人物上中部；只有背景图带视差 graphicsLayer，
                 // 全程 alpha=1、不做缩放或淡入，前景文字层完全不动额外位移
@@ -799,7 +868,23 @@ private fun HeroCarousel(
                 ) {
                     val bgUrl = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
                     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0C))) {
-                        if (!bgUrl.isNullOrBlank()) {
+                        if (isThirdParty) {
+                            // 第三方源只有竖版海报：同图高斯模糊 + 压暗到约 0.55 当氛围层，避免直接拉满背景糊成一片
+                            val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
+                            if (!rawPoster.isNullOrBlank()) {
+                                CmsPosterImage(
+                                    rawUrl = rawPoster,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alignment = Alignment.TopCenter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blur(26.dp)
+                                        .graphicsLayer { alpha = 0.55f },
+                                )
+                            }
+                        } else if (!bgUrl.isNullOrBlank()) {
+                            // TMDB：w1280 横版 backdrop，保持原来的铺满裁切方式
                             AsyncImage(
                                 model = ImageRequest.Builder(LocalContext.current).data(bgUrl).build(),
                                 contentDescription = hero.brief.title,
@@ -847,49 +932,59 @@ private fun HeroCarousel(
                         ),
                     ),
                 )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 30.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val logoUrl = imageUrl(imageBase, "w500", hero.logoPath)
-                    if (logoUrl != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current).data(logoUrl).crossfade(220).build(),
-                            contentDescription = hero.brief.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .widthIn(max = 210.dp)
-                                .fillMaxWidth(0.55f)
-                                .height(64.dp),
-                        )
-                    } else {
-                        Text(
-                            text = hero.brief.title,
-                            color = LabelPrimary,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 32.sp,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    HeroMetaRow(hero)
-                    if (hero.brief.overview.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = hero.brief.overview,
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                if (isThirdParty) {
+                    // 第三方源：清晰竖版海报卡 + 标题/评分/年份/简介排在卡片下方，互不重叠；整页随 Pager 正常横移
+                    CmsHeroContent(
+                        hero = hero,
+                        heroHeight = heroHeight,
+                        screenWidth = maxWidth,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, bottom = 30.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        val logoUrl = imageUrl(imageBase, "w500", hero.logoPath)
+                        if (logoUrl != null) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(logoUrl).crossfade(220).build(),
+                                contentDescription = hero.brief.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .widthIn(max = 210.dp)
+                                    .fillMaxWidth(0.55f)
+                                    .height(64.dp),
+                            )
+                        } else {
+                            Text(
+                                text = hero.brief.title,
+                                color = LabelPrimary,
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 32.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        HeroMetaRow(hero)
+                        if (hero.brief.overview.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = hero.brief.overview,
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -900,6 +995,151 @@ private fun HeroCarousel(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
         )
     }
+}
+
+/**
+ * 第三方源 Hero 前景：清晰竖版海报卡（约屏宽 38%，2:3，圆角 12dp，轻阴影）+ 海报下方标题 / 评分 / 年份 / 简介。
+ * 文字与海报分区排版，互不重叠；整个前景随 Pager 页面一起横移，不单独做视差。
+ */
+@Composable
+private fun CmsHeroContent(
+    hero: HeroItem,
+    heroHeight: Dp,
+    screenWidth: Dp,
+    modifier: Modifier = Modifier,
+) {
+    // 常规屏高下取屏宽 38%；矮屏按可用高度收缩，保证卡片与文字都在 55% Hero 内完整可见
+    val posterWidth = minOf(
+        screenWidth * 0.38f,
+        (heroHeight - 198.dp).coerceAtLeast(90.dp) * (2f / 3f),
+    )
+    val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = 70.dp, bottom = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(posterWidth)
+                .aspectRatio(2f / 3f)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(12.dp),
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.45f),
+                    spotColor = Color.Black.copy(alpha = 0.45f),
+                )
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceElevated),
+        ) {
+            if (!rawPoster.isNullOrBlank()) {
+                CmsPosterImage(
+                    rawUrl = rawPoster,
+                    contentDescription = hero.brief.title,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = hero.brief.title,
+            color = LabelPrimary,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        HeroMetaRow(hero)
+        if (hero.brief.overview.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = hero.brief.overview,
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 第三方源海报加载：优先尝试把 URL 里的尺寸标记换成大图规格，加载失败自动回退到原 URL；
+ * Coil 显式使用 Size.ORIGINAL（不按控件尺寸下采样）+ FilterQuality.High，保证前景海报清晰。
+ */
+@Composable
+private fun CmsPosterImage(
+    rawUrl: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
+) {
+    if (rawUrl.isBlank()) return
+    val context = LocalContext.current
+    val candidates = remember(rawUrl) { cmsPosterUrlCandidates(rawUrl) }
+    var candidateIndex by remember(rawUrl) { mutableStateOf(0) }
+    val currentUrl = candidates.getOrElse(candidateIndex) { rawUrl }
+    AsyncImage(
+        model = ImageRequest.Builder(context)
+            .data(currentUrl)
+            .size(Size.ORIGINAL)
+            .crossfade(180)
+            .build(),
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        alignment = alignment,
+        filterQuality = FilterQuality.High,
+        onError = {
+            if (candidateIndex < candidates.lastIndex) candidateIndex += 1
+        },
+        modifier = modifier,
+    )
+}
+
+/**
+ * 生成第三方海报的大图候选 URL（不写死站点规则，仅按常见 URL 形态泛化）：
+ * - 路径尺寸段 /w300/、/w500/、/w780/ -> /original/
+ * - 小图词缀 _small / -thumb / _thumbnail -> _large、_original
+ * - 文件名尺寸后缀 _300x.jpg / -200x300.png -> 去掉尺寸后缀
+ * - 查询参数 w=300 / width=300 -> 1200，size=small -> size=large
+ * 返回值最后一个始终是原 URL，供加载失败时回退。
+ */
+internal fun cmsPosterUrlCandidates(raw: String): List<String> {
+    val original = raw.trim()
+    if (original.isEmpty()) return emptyList()
+    val candidates = LinkedHashSet<String>()
+    val pathSize = Regex("(?i)(?<=/)w\\d{2,4}(?=/)")
+    if (pathSize.containsMatchIn(original)) {
+        candidates.add(original.replace(pathSize, "original"))
+    }
+    val smallWord = Regex("(?i)(?<=[_-])(small|thumb|thumbnail)(?=[._-]|$)")
+    if (smallWord.containsMatchIn(original)) {
+        candidates.add(original.replace(smallWord, "large"))
+        candidates.add(original.replace(smallWord, "original"))
+    }
+    val dimSuffix = Regex("(?i)[_-]\\d{2,4}x\\d{2,4}(?=\\.[a-z0-9]{2,5}(?:$|[?#]))")
+    if (dimSuffix.containsMatchIn(original)) {
+        candidates.add(original.replace(dimSuffix, ""))
+    }
+    val queryWidth = Regex("(?i)([?&](?:w|width)=)\\d{2,4}")
+    if (queryWidth.containsMatchIn(original)) {
+        candidates.add(queryWidth.replace(original) { "${it.groupValues[1]}1200" })
+    }
+    val querySize = Regex("(?i)([?&]size=)(?:small|thumb|thumbnail|s|m)")
+    if (querySize.containsMatchIn(original)) {
+        candidates.add(querySize.replace(original) { "${it.groupValues[1]}large" })
+    }
+    candidates.remove(original)
+    val valid = candidates.filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+    return (valid + original).distinct()
 }
 
 /** Hero 信息行：金色评分小徽章 · 年份 · 分级徽章 · 类型中文，全部收在一行 */
@@ -1063,7 +1303,7 @@ private fun ContinueWatchingSection(
     onOpenHistory: () -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
 ) {
-    Column(Modifier.padding(top = 18.dp)) {
+    Column(Modifier.padding(top = 12.dp)) {
         // 标题左，右侧数量 + 箭头，点击进入全部记录
         SectionHeader(
             title = "继续观看",
@@ -1080,7 +1320,7 @@ private fun ContinueWatchingSection(
                     progress = progress,
                     imageBase = imageBase,
                     onClick = { onPlay(watchProgressPlaybackRequest(progress)) },
-                    modifier = Modifier.width(264.dp),
+                    modifier = Modifier.width(200.dp),
                 )
             }
         }

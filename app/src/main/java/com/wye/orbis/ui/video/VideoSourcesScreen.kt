@@ -325,6 +325,7 @@ fun VideoSourcesScreen(
                     contentDescription = "返回",
                     onClick = onBack,
                 )
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = "片源管理",
                     color = LabelPrimary,
