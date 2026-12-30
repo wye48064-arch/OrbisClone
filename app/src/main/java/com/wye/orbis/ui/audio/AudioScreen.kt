@@ -26,6 +26,7 @@ import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.audio.MusicTrack
 import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
+import com.wye.orbis.ui.components.orbisHairlineGrid
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -78,9 +79,16 @@ fun AudioScreen(
 
     OrbisGlassPage {
         Column(
-            modifier = Modifier.fillMaxSize().background(PureBlack),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PureBlack)
+                .orbisHairlineGrid(),
         ) {
-            OrbisLargeTitleBar(title = page.label) {
+            OrbisLargeTitleBar(
+                title = page.label,
+                eyebrow = "02 / AUDIO · ${page.name.uppercase()}",
+                showRule = true,
+            ) {
                 AudioPageSwitchButton(
                     current = page,
                     onSelect = { page = it },

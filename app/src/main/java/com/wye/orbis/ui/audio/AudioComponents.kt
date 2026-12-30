@@ -280,24 +280,44 @@ fun AudioSectionHeader(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(text = title, color = LabelPrimary, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            if (!subtitle.isNullOrBlank()) {
-                Text(text = subtitle, color = LabelSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+    Column(modifier = modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp)) {
+        com.wye.orbis.ui.components.OrbisCrosshairRule(modifier = Modifier.padding(bottom = 10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = LabelPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle.uppercase(),
+                        color = LabelSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        letterSpacing = 0.5.sp,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
             }
-        }
-        if (actionText != null && onAction != null) {
-            Text(
-                text = actionText,
-                color = SystemBlue,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 6.dp, vertical = 4.dp),
-            )
+            if (actionText != null && onAction != null) {
+                Text(
+                    text = actionText,
+                    color = SystemBlue,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .border(1.dp, Separator, RoundedCornerShape(99.dp))
+                        .clickable(onClick = onAction)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+            }
         }
     }
 }

@@ -7,12 +7,12 @@ import androidx.compose.ui.graphics.Color
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 
 val OrbisDarkColorScheme = darkColorScheme(
-    primary = SystemBlue,
-    onPrimary = Color.White,
-    primaryContainer = SystemBlue,
-    onPrimaryContainer = Color.White,
-    secondary = SystemBlue,
-    onSecondary = Color.White,
+    primary = SignalVermilion,
+    onPrimary = PureBlack,
+    primaryContainer = SignalVermilion,
+    onPrimaryContainer = PureBlack,
+    secondary = AnnotationGold,
+    onSecondary = PureBlack,
     secondaryContainer = SurfaceElevatedHigh,
     onSecondaryContainer = LabelPrimary,
     background = PureBlack,
@@ -24,17 +24,20 @@ val OrbisDarkColorScheme = darkColorScheme(
     surfaceTint = Color.Transparent,
     surfaceContainerLowest = PureBlack,
     surfaceContainerLow = PureBlack,
-    surfaceContainer = PureBlack,
+    surfaceContainer = SurfaceElevated,
     surfaceContainerHigh = SurfaceElevated,
     surfaceContainerHighest = SurfaceElevatedHigh,
     outline = Separator,
-    outlineVariant = Separator,
+    outlineVariant = HairlineRule,
     error = SystemRed,
     onError = Color.White,
     scrim = Color.Black,
 )
 
-/** Orbis 主题：固定纯黑深色，不跟随系统浅色；玻璃控件走 Glasmio（浅色/深色令牌固定取深色） */
+/**
+ * Orbis 主题：以官网深黑出版物色板（#080809 / #F5F4EF / #FF4D26）为全局令牌，
+ * 首页局部叠用 [HomeGlassBlue] 与 Apple 液态玻璃质感；Glasmio 玻璃令牌保持深色。
+ */
 @Composable
 fun OrbisTheme(content: @Composable () -> Unit) {
     GlasmioTheme(
