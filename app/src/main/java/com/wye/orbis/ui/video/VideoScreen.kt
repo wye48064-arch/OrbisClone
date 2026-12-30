@@ -68,7 +68,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -118,27 +117,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.pow
 
 /** 无主色可提取时的兜底氛围色（深暖灰，不纯黑） */
 internal val AmbientFallback = Color(0xFF141210)
 
 /**
- * 整页唯一一层连续氛围背景：顶部为 Hero 海报主色，沿整屏高度平滑过渡到底部纯黑。
- * 用幂次曲线均匀采样色标，单一竖向渐变完成，不做分段拼接、不叠第二层背景，因此不会出现横线或色块分界。
- */
-internal fun ambientPageBrush(ambient: Color): Brush {
-    val steps = 24
-    val stops = Array(steps + 1) { i ->
-        val t = i / steps.toFloat()
-        t to lerp(ambient, PureBlack, t.pow(1.35f))
-    }
-    return Brush.verticalGradient(colorStops = stops)
-}
-
-/**
  * Hero 图片层的底部渐隐遮罩（配合 BlendMode.DstIn 使用）：
- * [fadeStart] 以上完全不透明，之后按 smoothstep 平滑衰减，底边 alpha 精确归零，直接透出下方连续氛围背景。
+ * [fadeStart] 以上完全不透明，之后按 smoothstep 平滑衰减，底边 alpha 精确归零，直接透出下方实色氛围背景。
  */
 internal fun heroFadeMaskBrush(fadeStart: Float): Brush {
     val steps = 14
@@ -249,8 +234,6 @@ fun VideoScreen(
     val configuration = LocalConfiguration.current
     val screenHeight = configuration.screenHeightDp.dp
     val heroHeight: Dp = screenHeight * 0.55f
-    // 记录页面实际高度（px），用于让 Hero 底部氛围渐变精确落在整页氛围背景的对应高度上，拼接处无色差
-    var pageHeightPx by remember { mutableStateOf(0) }
 
     DisposableEffect(barLink, listState) {
         barLink.activeScrollState = listState
@@ -287,11 +270,11 @@ fun VideoScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(PureBlack)
-                    .onSizeChanged { pageHeightPx = it.height }
                     .drawBehind {
-                        // 整页唯一一层连续氛围背景：主色随滑动进度实时混合，从顶部一路渐变到屏幕底部纯黑
+                        // 分区区域与 Hero 共用同一块实色氛围背景：颜色随分页进度实时插值，
+                        // 不再绘制整页竖向渐变，避免与 Hero 自身渐变形成两层拼接而随滚动错位露线
                         val ambient = heroAmbientColorAt(heroPagerState, state.heroes, heroAmbientByKey)
-                        drawRect(brush = ambientPageBrush(ambient))
+                        drawRect(color = ambient)
                     },
             ) {
                 when {
@@ -311,7 +294,6 @@ fun VideoScreen(
                                     heroes = state.heroes,
                                     imageBase = state.imageBase,
                                     heroHeight = heroHeight,
-                                    pageHeightPx = pageHeightPx,
                                     heroAmbientByKey = heroAmbientByKey,
                                     pagerState = heroPagerState,
                                     pageScrollInProgress = listState.isScrollInProgress,
@@ -543,7 +525,6 @@ private fun HeroCarousel(
     heroes: List<HeroItem>,
     imageBase: String,
     heroHeight: Dp,
-    pageHeightPx: Int,
     heroAmbientByKey: Map<String, Color>,
     pagerState: PagerState,
     pageScrollInProgress: Boolean,
@@ -647,11 +628,6 @@ private fun HeroCarousel(
             ),
         ) { page ->
             val hero = heroes[page]
-            val heroFraction = if (pageHeightPx > 0) {
-                with(density) { heroHeight.toPx() } / pageHeightPx.toFloat()
-            } else {
-                0.55f
-            }
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -700,19 +676,18 @@ private fun HeroCarousel(
                         }
                     }
                 }
-                // 底部氛围渐变：颜色实时取自整页氛围背景在 Hero 底边的颜色，滑动中两页氛围混合时也无色差；
-                // 终点 alpha 0.85，保留画面纹理不糊成纯色块；底部由图片遮罩收口，与整页背景无缝
+                // 底部氛围渐变：终点直接用实色 ambient（alpha=1），与下方分区区域的实色氛围背景衔接；
+                // 滑动中两页氛围色插值同步更新，滚动时不会因渐变位置错位露出横线
                 Box(
                     Modifier.fillMaxSize().drawBehind {
                         val ambient = heroAmbientColorAt(pagerState, heroes, heroAmbientByKey)
-                        val bottomAmbient = lerp(ambient, PureBlack, heroFraction.pow(1.35f))
                         drawRect(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
                                 0.62f to Color.Transparent,
-                                0.80f to bottomAmbient.copy(alpha = 0.28f),
-                                0.92f to bottomAmbient.copy(alpha = 0.68f),
-                                1f to bottomAmbient.copy(alpha = 0.85f),
+                                0.80f to ambient.copy(alpha = 0.28f),
+                                0.92f to ambient.copy(alpha = 0.68f),
+                                1f to ambient,
                             ),
                         )
                     },
