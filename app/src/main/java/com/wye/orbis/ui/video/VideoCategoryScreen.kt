@@ -69,6 +69,8 @@ import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.data.video.defaultSortFor
 import com.wye.orbis.data.video.genreNameOf
 import com.wye.orbis.data.video.genreOptionsFor
+import com.wye.orbis.ui.components.GlassMenuEntry
+import com.wye.orbis.ui.components.GlassPopupMenu
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
@@ -667,24 +669,22 @@ private fun GenreFilterPill(
             text = "类型 · ${genreNameOf(category, selectedId) ?: "不限"}",
             onClick = { expanded = true },
         )
-        DropdownMenu(
+        GlassPopupMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.heightIn(max = 320.dp),
-        ) {
-            FilterMenuItem("不限", selectedId == null) {
-                expanded = false
-                onSelect(null)
-            }
-            options.forEach { option ->
-                FilterMenuItem(option.name, selectedId == option.id) {
+            entries = buildList {
+                add(GlassMenuEntry("不限", selected = selectedId == null) {
                     expanded = false
-                    onSelect(option.id)
+                    onSelect(null)
+                })
+                options.forEach { option ->
+                    add(GlassMenuEntry(option.name, selected = selectedId == option.id) {
+                        expanded = false
+                        onSelect(option.id)
+                    })
                 }
-            }
-        }
+            },
+        )
     }
 }
 
@@ -703,24 +703,23 @@ private fun YearFilterPill(
             text = "年份 · ${selectedYear?.toString() ?: "不限"}",
             onClick = { expanded = true },
         )
-        DropdownMenu(
+        GlassPopupMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.heightIn(max = 320.dp),
-        ) {
-            FilterMenuItem("不限", selectedYear == null) {
-                expanded = false
-                onSelect(null)
-            }
-            years.forEach { y ->
-                FilterMenuItem("$y 年", selectedYear == y) {
+            maxHeight = 420.dp,
+            entries = buildList {
+                add(GlassMenuEntry("不限", selected = selectedYear == null) {
                     expanded = false
-                    onSelect(y)
+                    onSelect(null)
+                })
+                years.forEach { y ->
+                    add(GlassMenuEntry("$y 年", selected = selectedYear == y) {
+                        expanded = false
+                        onSelect(y)
+                    })
                 }
-            }
-        }
+            },
+        )
     }
 }
 
@@ -738,20 +737,17 @@ private fun SortFilterPill(
             text = "排序 · ${current.label}",
             onClick = { expanded = true },
         )
-        DropdownMenu(
+        GlassPopupMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            VideoSort.entries.forEach { option ->
-                FilterMenuItem(option.label, current == option) {
+            entries = VideoSort.entries.map { option ->
+                GlassMenuEntry(option.label, selected = current == option) {
                     expanded = false
                     // 选回分类默认排序时传 null，走原接口
                     onSelect(if (option == defaultSort) null else option)
                 }
-            }
-        }
+            },
+        )
     }
 }
 

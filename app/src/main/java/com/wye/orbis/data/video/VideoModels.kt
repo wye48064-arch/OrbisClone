@@ -204,6 +204,8 @@ data class PlaybackRequest(
     val fromStart: Boolean = false,
     val sourceId: String = VideoSourceIds.TMDB,
     val vodId: String = "",
+    /** 苹果 CMS 多线路；播放页换线路时用，TMDB 为空 */
+    val playLines: List<VideoPlayLine> = emptyList(),
 )
 
 /** 苹果 CMS vodId 字符串 -> 稳定正整数 id（复用于现有 TMDB Int 路由与进度/收藏 key） */

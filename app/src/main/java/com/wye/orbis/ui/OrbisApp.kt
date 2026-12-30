@@ -3,6 +3,7 @@ package com.wye.orbis.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -10,7 +11,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,12 +100,27 @@ fun OrbisApp() {
                 navController = navController,
                 startDestination = OrbisTab.Home.route,
                 modifier = Modifier.fillMaxSize(),
-                // 全局淡入淡出：进入页 250ms 淡入，退出页保持不透明垫底；返回时下面那页保持不透明，当前页 250ms 淡出。
-                // 两边不再同时半透明，避免转场时双页叠影。
-                enterTransition = { fadeIn(animationSpec = tween(durationMillis = 250)) },
-                exitTransition = { ExitTransition.None },
-                popEnterTransition = { EnterTransition.None },
-                popExitTransition = { fadeOut(animationSpec = tween(durationMillis = 250)) },
+                // iOS 式不透明水平推入推出：320ms FastOutSlowIn，全程不改变任何页面透明度，避免两页叠影
+                enterTransition = {
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> fullWidth }
+                },
+                exitTransition = {
+                    slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> -fullWidth / 3 }
+                },
+                popEnterTransition = {
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> -fullWidth / 3 }
+                },
+                popExitTransition = {
+                    slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> fullWidth }
+                },
             ) {
                 composable(OrbisTab.Home.route) {
                     HomeScreen(
@@ -193,21 +211,6 @@ fun OrbisApp() {
                             defaultValue = ""
                         },
                     ),
-                    // 详情页淡入淡出 250ms：进入仅详情页缩放淡入（首页保持不透明），返回仅详情页缩放淡出（首页保持不透明）
-                    enterTransition = {
-                        scaleIn(
-                            initialScale = 0.92f,
-                            animationSpec = tween(durationMillis = 250),
-                        ) + fadeIn(animationSpec = tween(durationMillis = 250))
-                    },
-                    exitTransition = { ExitTransition.None },
-                    popEnterTransition = { EnterTransition.None },
-                    popExitTransition = {
-                        scaleOut(
-                            targetScale = 0.94f,
-                            animationSpec = tween(durationMillis = 250),
-                        ) + fadeOut(animationSpec = tween(durationMillis = 250))
-                    },
                 ) {
                     VideoDetailScreen(
                         onBack = { navController.popBackStack() },
@@ -332,10 +335,27 @@ fun OrbisApp() {
                 }
                 composable(
                     route = Routes.AUDIO_PLAYER,
-                    enterTransition = { slideInVertically { fullHeight -> fullHeight } + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                    exitTransition = { slideOutVertically { fullHeight -> fullHeight } + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                    popEnterTransition = { fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
-                    popExitTransition = { slideOutVertically { fullHeight -> fullHeight } + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) },
+                    // 全屏播放页同样只用不透明滑动，不用 fade，避免返回瞬间两页半透明叠影
+                    enterTransition = {
+                        slideInVertically(
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        ) { fullHeight -> fullHeight }
+                    },
+                    exitTransition = {
+                        slideOutVertically(
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        ) { fullHeight -> -fullHeight / 3 }
+                    },
+                    popEnterTransition = {
+                        slideInVertically(
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        ) { fullHeight -> -fullHeight / 3 }
+                    },
+                    popExitTransition = {
+                        slideOutVertically(
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                        ) { fullHeight -> fullHeight }
+                    },
                 ) {
                     MusicPlayerScreen(onDismiss = { navController.popBackStack() })
                 }

@@ -2,8 +2,20 @@ package com.wye.orbis.ui.video
 
 import android.app.Activity
 import android.app.Application
+import android.app.PictureInPictureParams
+import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.Rational
+import android.view.PixelCopy
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.annotation.OptIn
@@ -11,28 +23,43 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,17 +70,25 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +99,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -72,6 +109,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -81,10 +121,20 @@ import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.ResolvedPlaySource
 import com.wye.orbis.data.video.TvEpisode
+import com.wye.orbis.data.video.VideoPlayerPrefs
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.watchedKeyFor
+import com.wye.orbis.playback.PipController
+import com.wye.orbis.playback.VideoPlaybackHolder
+import com.wye.orbis.playback.VideoPlaybackService
+import com.wye.orbis.ui.components.GlassMenuEntry
+import com.wye.orbis.ui.components.GlassPopupMenu
+import com.wye.orbis.ui.theme.LabelPrimary
+import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -93,8 +143,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.abs
+
+data class VideoTrackOption(
+    val id: String,
+    val label: String,
+    val groupIndex: Int,
+    val trackIndex: Int,
+)
 
 data class PlayerUiState(
     val request: PlaybackRequest? = null,
@@ -104,15 +163,36 @@ data class PlayerUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val bufferedMs: Long = 0L,
     val speed: Float = 1f,
     val error: String? = null,
+    val resizeMode: Int = 0, // 0 适应 / 1 裁切铺满 / 2 拉伸
+    val ended: Boolean = false,
+    val autoNextCountdown: Int? = null,
+    val audioTracks: List<VideoTrackOption> = emptyList(),
+    val subtitleTracks: List<VideoTrackOption> = emptyList(),
+    val selectedAudioId: String? = null,
+    val selectedSubtitleId: String? = null,
+    val subtitleEnabled: Boolean = false,
+    val subtitleDelayMs: Long = 0L,
+    val subtitleSizeLevel: Int = 1, // 0 小 / 1 中 / 2 大
+    val cueText: String = "",
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val frameRate: Float? = null,
+    val videoCodec: String? = null,
+    val audioCodec: String? = null,
+    val bitrate: Int? = null,
+    val currentLineName: String = "默认线路",
+    val prefs: VideoPlayerPrefs = VideoPlayerPrefs(),
+    val sleepTimerLabel: String? = null,
+    val exitRequested: Boolean = false,
 )
 
 /**
- * 播放页 ViewModel（Media3 ExoPlayer）：
- * - 通过 VideoSourceResolver 占位接口取播放地址（当前实现返回 null -> 页面显示「暂未接入影视源」）
- * - 选集 / 倍速 / 进度记忆；播放中每 5 秒、暂停、切集、退出时写入继续观看
- * - 播完自动打「已看」并自动播放下一集
+ * 播放页 ViewModel（Media3 ExoPlayer + 共享后台播放器）：
+ * - 支持 CMS 多线路切换保持进度、选集、音轨/字幕、倍速、睡眠定时、自动连播倒计时；
+ * - 进度记忆继续沿用原逻辑（每 5 秒 / 暂停 / 切集 / 退出写继续观看）。
  */
 @OptIn(UnstableApi::class)
 class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -127,23 +207,49 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
     val playerState: StateFlow<ExoPlayer?> = _playerState.asStateFlow()
 
     private var exoPlayer: ExoPlayer? = null
-    private val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    private var playerListener: Player.Listener? = null
     private var lastSavedPosition = 0L
+    private var autoNextJob: Job? = null
+    private var sleepJob: Job? = null
+    private var sleepAtEpisodeEnd = false
 
     init {
+        VideoPlaybackHolder.onNext = { playNext() }
+        VideoPlaybackHolder.onPrev = { playPrev() }
+        viewModelScope.launch {
+            container.videoSettingsStore.playerPrefs.collect { prefs ->
+                _uiState.update { it.copy(prefs = prefs) }
+            }
+        }
         val request = container.pendingPlayback
         if (request != null) {
             container.pendingPlayback = null
             loadEpisode(request.episodeIndex, resume = true)
         }
-        // 进度轮询：更新进度条并周期性保存继续观看
+        // 进度轮询：进度条 / 缓冲条 / 播放信息实时更新 + 周期保存继续观看
         viewModelScope.launch {
             while (isActive) {
                 delay(350)
                 val p = exoPlayer ?: continue
                 val dur = p.duration.let { if (it > 0 && it != C.TIME_UNSET) it else _uiState.value.durationMs }
                 val pos = p.currentPosition.coerceAtLeast(0L)
-                _uiState.update { it.copy(positionMs = pos, durationMs = dur.coerceAtLeast(0L)) }
+                val buf = p.bufferedPosition.coerceAtLeast(pos)
+                val vf = runCatching { p.videoFormat }.getOrNull()
+                val af = runCatching { p.audioFormat }.getOrNull()
+                val vs = runCatching { p.videoSize }.getOrNull()
+                _uiState.update {
+                    it.copy(
+                        positionMs = pos,
+                        durationMs = dur.coerceAtLeast(0L),
+                        bufferedMs = buf,
+                        videoWidth = vs?.width ?: it.videoWidth,
+                        videoHeight = vs?.height ?: it.videoHeight,
+                        frameRate = vf?.frameRate?.takeIf { f -> f > 0f } ?: it.frameRate,
+                        videoCodec = vf?.codecs?.takeIf { c -> c.isNotBlank() } ?: it.videoCodec,
+                        audioCodec = af?.codecs?.takeIf { c -> c.isNotBlank() } ?: it.audioCodec,
+                        bitrate = vf?.bitrate?.takeIf { b -> b > 0 } ?: it.bitrate,
+                    )
+                }
                 if (p.isPlaying && pos - lastSavedPosition >= 5000) {
                     lastSavedPosition = pos
                     saveProgress()
@@ -152,22 +258,39 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun loadEpisode(index: Int, resume: Boolean) {
+    private fun loadEpisode(index: Int, resume: Boolean, seekToMs: Long? = null) {
         val state = _uiState.value
         val request = state.request ?: return
         if (index !in request.episodes.indices) return
+        autoNextJob?.cancel()
+        autoNextJob = null
         saveProgress()
         viewModelScope.launch {
-            releasePlayer()
             _uiState.update {
                 it.copy(
                     episodeIndex = index,
                     sourceResolved = false,
                     isPlaying = false,
                     isBuffering = false,
-                    positionMs = 0L,
+                    positionMs = seekToMs ?: 0L,
                     durationMs = 0L,
+                    bufferedMs = 0L,
                     error = null,
+                    ended = false,
+                    autoNextCountdown = null,
+                    audioTracks = emptyList(),
+                    subtitleTracks = emptyList(),
+                    selectedAudioId = null,
+                    selectedSubtitleId = null,
+                    subtitleEnabled = false,
+                    cueText = "",
+                    videoWidth = 0,
+                    videoHeight = 0,
+                    frameRate = null,
+                    videoCodec = null,
+                    audioCodec = null,
+                    bitrate = null,
+                    currentLineName = request.playLines.getOrNull((request.seasonNumber - 1).coerceAtLeast(0))?.name ?: "默认线路",
                 )
             }
             val episode = request.episodes[index]
@@ -180,11 +303,10 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             }
             if (source == null) {
-                // 影视源占位：接口暂无实现，界面提示未接入影视源
                 _uiState.update { it.copy(sourceResolved = true) }
                 return@launch
             }
-            val saved = if (resume && !request.fromStart) {
+            val saved = if (resume && !request.fromStart && seekToMs == null) {
                 runCatching {
                     store.progressList.first().firstOrNull { progress ->
                         progress.mediaType == request.mediaType.key &&
@@ -198,21 +320,33 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
             val canResume = saved != null && saved.positionMs > 3000 &&
                 (saved.durationMs <= 0 || saved.positionMs < saved.durationMs - 5000)
-            val exo = ExoPlayer.Builder(getApplication()).build()
+            val startPosition = seekToMs ?: if (canResume) saved!!.positionMs else 0L
+
+            val exo = VideoPlaybackHolder.ensure(getApplication())
+            // 同一 ExoPlayer 复用：切集/换线路只换 MediaItem，不重建播放器与音频焦点
+            playerListener?.let { runCatching { exo.removeListener(it) } }
+            runCatching { exo.stop() }
+            runCatching { exo.clearMediaItems() }
             exoPlayer = exo
             _playerState.value = exo
+            VideoPlaybackHolder.title = request.title
+            VideoPlaybackHolder.subtitle = if (request.mediaType == MediaType.Tv) {
+                "${episodeCode(episode.seasonNumber, episode.episodeNumber)} · ${episode.name}"
+            } else {
+                ""
+            }
             val item = MediaItem.Builder()
                 .setUri(source.url)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(request.title).build())
                 .build()
-            exo.setMediaItem(item, if (canResume) saved!!.positionMs else 0L)
+            exo.setMediaItem(item, startPosition)
             exo.setPlaybackSpeed(_uiState.value.speed)
             exo.prepare()
             exo.playWhenReady = true
-            exo.addListener(object : Player.Listener {
+            val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (exoPlayer !== exo) return
-                    _uiState.update { it.copy(isPlaying = isPlaying) }
+                    _uiState.update { it.copy(isPlaying = isPlaying, ended = if (isPlaying) false else it.ended) }
                     if (!isPlaying) saveProgress()
                 }
 
@@ -230,7 +364,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                         Player.STATE_ENDED -> {
-                            _uiState.update { it.copy(isBuffering = false, isPlaying = false) }
+                            _uiState.update { it.copy(isBuffering = false, isPlaying = false, bufferedMs = it.durationMs) }
                             onEpisodeEnded()
                         }
                         Player.STATE_IDLE -> _uiState.update { it.copy(isBuffering = false) }
@@ -247,15 +381,85 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
-            })
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (exoPlayer !== exo) return
+                    updateTracks(tracks)
+                }
+
+                override fun onCues(cueGroup: CueGroup) {
+                    if (exoPlayer !== exo) return
+                    val text = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotBlank() }.joinToString("\n")
+                    _uiState.update { it.copy(cueText = text) }
+                }
+            }
+            playerListener = listener
+            exo.addListener(listener)
+            updateTracks(exo.currentTracks)
+            // 启动影视后台播放服务（通知栏/锁屏控制，与音库 MusicService 独立）
+            VideoPlaybackService.start(getApplication())
             _uiState.update {
                 it.copy(
                     sourceResolved = true,
-                    positionMs = if (canResume) saved!!.positionMs else 0L,
+                    positionMs = startPosition,
                     durationMs = if (canResume) saved!!.durationMs else 0L,
                 )
             }
         }
+    }
+
+    private fun updateTracks(tracks: Tracks) {
+        val audio = mutableListOf<VideoTrackOption>()
+        val subs = mutableListOf<VideoTrackOption>()
+        var selectedAudio: String? = null
+        var selectedSub: String? = null
+        tracks.groups.forEachIndexed { gi, group ->
+            when (group.type) {
+                C.TRACK_TYPE_AUDIO -> {
+                    for (ti in 0 until group.length) {
+                        if (!group.isTrackSupported(ti)) continue
+                        val f = group.getTrackFormat(ti)
+                        val label = f.label?.takeIf { it.isNotBlank() }
+                            ?: f.language?.takeIf { it.isNotBlank() }?.let { languageName(it) }
+                            ?: "音轨 ${audio.size + 1}"
+                        val id = "$gi:$ti"
+                        audio.add(VideoTrackOption(id, label, gi, ti))
+                        if (group.isTrackSelected(ti)) selectedAudio = id
+                    }
+                }
+                C.TRACK_TYPE_TEXT -> {
+                    for (ti in 0 until group.length) {
+                        if (!group.isTrackSupported(ti)) continue
+                        val f = group.getTrackFormat(ti)
+                        val label = f.label?.takeIf { it.isNotBlank() }
+                            ?: f.language?.takeIf { it.isNotBlank() }?.let { languageName(it) }
+                            ?: "字幕 ${subs.size + 1}"
+                        val id = "$gi:$ti"
+                        subs.add(VideoTrackOption(id, label, gi, ti))
+                        if (group.isTrackSelected(ti)) selectedSub = id
+                    }
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                audioTracks = audio,
+                subtitleTracks = subs,
+                selectedAudioId = selectedAudio ?: it.selectedAudioId,
+                selectedSubtitleId = selectedSub,
+                subtitleEnabled = selectedSub != null,
+            )
+        }
+    }
+
+    private fun languageName(code: String): String = when (code.lowercase()) {
+        "zh", "chi", "zho", "chs", "zh-cn", "zh-hans" -> "中文"
+        "cht", "zh-tw", "zh-hant" -> "繁体中文"
+        "en", "eng" -> "英语"
+        "ja", "jpn" -> "日语"
+        "ko", "kor" -> "韩语"
+        "yue" -> "粤语"
+        else -> code.uppercase()
     }
 
     private fun onEpisodeEnded() {
@@ -268,8 +472,27 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             store.saveProgress(buildProgress(request, episode, duration, duration))
         }
         lastSavedPosition = 0L
-        if (hasNextEpisode()) {
-            loadEpisode(state.episodeIndex + 1, resume = false)
+        if (sleepAtEpisodeEnd) {
+            sleepAtEpisodeEnd = false
+            sleepJob?.cancel()
+            exoPlayer?.pause()
+            _uiState.update { it.copy(ended = true, sleepTimerLabel = null, exitRequested = true) }
+            return
+        }
+        if (hasNextEpisode() && state.prefs.autoNext) {
+            autoNextJob?.cancel()
+            autoNextJob = viewModelScope.launch {
+                for (n in 5 downTo 1) {
+                    _uiState.update { it.copy(autoNextCountdown = n, ended = false) }
+                    delay(1000)
+                }
+                _uiState.update { it.copy(autoNextCountdown = null) }
+                if (hasNextEpisode() && _uiState.value.request != null) {
+                    loadEpisode(_uiState.value.episodeIndex + 1, resume = false)
+                }
+            }
+        } else {
+            _uiState.update { it.copy(ended = true, autoNextCountdown = null) }
         }
     }
 
@@ -291,7 +514,6 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             episodeUrl = episode.url,
         )
 
-    /** 保存当前播放进度到「继续观看」（没有进度时不写，避免无片源时产生空记录） */
     fun saveProgress() {
         val state = _uiState.value
         val request = state.request ?: return
@@ -310,24 +532,154 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             p.pause()
             saveProgress()
         } else {
-            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+            if (p.playbackState == Player.STATE_ENDED) {
+                p.seekTo(0)
+                _uiState.update { it.copy(ended = false) }
+            }
             p.play()
         }
     }
 
     fun seekTo(ms: Long) {
         val p = exoPlayer ?: return
-        val target = ms.coerceAtLeast(0L)
+        val dur = _uiState.value.durationMs
+        val target = if (dur > 0) ms.coerceIn(0L, dur) else ms.coerceAtLeast(0L)
         p.seekTo(target)
-        _uiState.update { it.copy(positionMs = target) }
+        _uiState.update { it.copy(positionMs = target, ended = false) }
     }
 
-    fun cycleSpeed() {
-        val current = _uiState.value.speed
-        val index = speeds.indexOfFirst { abs(it - current) < 0.01f }.let { if (it < 0) 1 else it }
-        val next = speeds[(index + 1) % speeds.size]
-        _uiState.update { it.copy(speed = next) }
-        exoPlayer?.setPlaybackSpeed(next)
+    fun seekBy(deltaMs: Long) {
+        val pos = exoPlayer?.currentPosition ?: _uiState.value.positionMs
+        seekTo(pos + deltaMs)
+    }
+
+    fun setSpeed(speed: Float) {
+        _uiState.update { it.copy(speed = speed) }
+        exoPlayer?.setPlaybackSpeed(speed)
+    }
+
+    fun beginTempSpeed() {
+        exoPlayer?.setPlaybackSpeed(2.0f)
+    }
+
+    fun endTempSpeed() {
+        exoPlayer?.setPlaybackSpeed(_uiState.value.speed)
+    }
+
+    fun cycleResizeMode(): Int {
+        val next = (_uiState.value.resizeMode + 1) % 3
+        _uiState.update { it.copy(resizeMode = next) }
+        return next
+    }
+
+    fun selectEpisode(index: Int) {
+        loadEpisode(index, resume = true)
+    }
+
+    /** 切换线路：保持当前集号与当前播放进度继续播放 */
+    fun selectLine(lineIndex: Int, keepPositionMs: Long) {
+        val s = _uiState.value
+        val req = s.request ?: return
+        val line = req.playLines.getOrNull(lineIndex) ?: return
+        if (line.episodes.isEmpty()) return
+        val episodes = line.episodes.mapIndexed { i, ep ->
+            TvEpisode(
+                seasonNumber = lineIndex + 1,
+                episodeNumber = i + 1,
+                name = ep.title,
+                overview = "",
+                stillPath = null,
+                runtime = null,
+                airDate = null,
+                score = null,
+                url = ep.url,
+            )
+        }
+        val currentEpNum = req.episodes.getOrNull(s.episodeIndex)?.episodeNumber ?: 1
+        val idx = episodes.indexOfFirst { it.episodeNumber == currentEpNum }.let { if (it < 0) 0 else it }
+        val newReq = req.copy(seasonNumber = lineIndex + 1, episodes = episodes, episodeIndex = idx, playLines = req.playLines)
+        _uiState.update { it.copy(request = newReq, currentLineName = line.name) }
+        loadEpisode(idx, resume = false, seekToMs = keepPositionMs.coerceAtLeast(0L))
+    }
+
+    fun selectAudio(track: VideoTrackOption) {
+        val p = exoPlayer ?: return
+        val group = runCatching { p.currentTracks.groups.getOrNull(track.groupIndex) }.getOrNull() ?: return
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
+                .build()
+            _uiState.update { it.copy(selectedAudioId = track.id) }
+        }
+    }
+
+    fun selectSubtitle(track: VideoTrackOption) {
+        val p = exoPlayer ?: return
+        val group = runCatching { p.currentTracks.groups.getOrNull(track.groupIndex) }.getOrNull() ?: return
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
+                .build()
+            _uiState.update { it.copy(selectedSubtitleId = track.id, subtitleEnabled = true) }
+        }
+    }
+
+    fun disableSubtitle() {
+        val p = exoPlayer ?: return
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+            _uiState.update { it.copy(selectedSubtitleId = null, subtitleEnabled = false, cueText = "") }
+        }
+    }
+
+    fun adjustSubtitleDelay(deltaMs: Long) {
+        _uiState.update { it.copy(subtitleDelayMs = (it.subtitleDelayMs + deltaMs).coerceIn(-5000L, 5000L)) }
+    }
+
+    fun setSubtitleSizeLevel(level: Int) {
+        _uiState.update { it.copy(subtitleSizeLevel = level.coerceIn(0, 2)) }
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        sleepAtEpisodeEnd = false
+        val label = "${minutes} 分钟后暂停"
+        _uiState.update { it.copy(sleepTimerLabel = label) }
+        sleepJob = viewModelScope.launch {
+            delay(minutes * 60_000L)
+            exoPlayer?.pause()
+            saveProgress()
+            _uiState.update { it.copy(sleepTimerLabel = null, exitRequested = true) }
+        }
+    }
+
+    fun sleepAtEpisodeEnd() {
+        sleepJob?.cancel()
+        sleepAtEpisodeEnd = true
+        _uiState.update { it.copy(sleepTimerLabel = "本集播完暂停") }
+    }
+
+    fun cancelSleepTimer() {
+        sleepJob?.cancel()
+        sleepAtEpisodeEnd = false
+        _uiState.update { it.copy(sleepTimerLabel = null) }
+    }
+
+    fun cancelAutoNext() {
+        autoNextJob?.cancel()
+        autoNextJob = null
+        _uiState.update { it.copy(autoNextCountdown = null, ended = true) }
+    }
+
+    fun replayCurrent() {
+        val p = exoPlayer ?: return
+        p.seekTo(0)
+        _uiState.update { it.copy(positionMs = 0, ended = false) }
+        p.play()
     }
 
     fun playNext() {
@@ -354,13 +706,9 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (_uiState.value.request != null) loadEpisode(_uiState.value.episodeIndex, resume = true)
     }
 
-    private fun releasePlayer() {
-        exoPlayer?.let { runCatching { it.release() } }
-        exoPlayer = null
-        _playerState.value = null
-    }
-
     override fun onCleared() {
+        autoNextJob?.cancel()
+        sleepJob?.cancel()
         val state = _uiState.value
         val request = state.request
         if (request != null) {
@@ -373,14 +721,25 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 container.applicationScope.launch { store.saveProgress(progress) }
             }
         }
-        releasePlayer()
+        playerListener?.let { runCatching { exoPlayer?.removeListener(it) } }
+        playerListener = null
+        exoPlayer = null
+        _playerState.value = null
+        VideoPlaybackHolder.onNext = null
+        VideoPlaybackHolder.onPrev = null
+        VideoPlaybackService.stop(getApplication())
+        VideoPlaybackHolder.release()
         super.onCleared()
     }
 }
 
+private data class VerticalIndicator(val isBrightness: Boolean, val value: Float)
+
 /**
  * 播放页（全屏 Media3）：
- * 控件 3.2 秒自动隐藏，点屏幕唤出/隐藏，拖动进度条 seek，右上角倍速，底部上一集/下一集
+ * 统一手势层 + 液态玻璃圆钮控件：单击显隐、双击左右 ±10s / 中间暂停、横滑预览进度、
+ * 左右上下滑调亮度/音量、长按 2 倍速、双指缩放平移；锁屏、选集/线路、音轨/字幕、睡眠定时、
+ * 截图、播放信息、跳过片头、自动连播倒计时、PiP 与后台听视频。
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -389,17 +748,62 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val player by vm.playerState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val density = LocalDensity.current
     val activity = remember(context) { context.findActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
     var controlsVisible by remember { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }
+    var locked by remember { mutableStateOf(false) }
+    var lockVisible by remember { mutableStateOf(true) }
+    var lockTick by remember { mutableIntStateOf(0) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var dragPreviewText by remember { mutableStateOf("") }
+    var tempSpeed by remember { mutableStateOf(false) }
+    var suppressTap by remember { mutableStateOf(false) }
+    var speedMenuOpen by remember { mutableStateOf(false) }
+    var sleepMenuOpen by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf<String?>(null) } // "episodes" / "tracks" / "info"
+    var seekSide by remember { mutableStateOf<Int?>(null) } // -1 左 / 1 右
+    var seekTotal by remember { mutableIntStateOf(0) }
+    var seekNonce by remember { mutableIntStateOf(0) }
+    var horizontalPreviewMs by remember { mutableStateOf<Long?>(null) }
+    var horizontalDeltaText by remember { mutableStateOf("") }
+    var verticalIndicator by remember { mutableStateOf<VerticalIndicator?>(null) }
+    var centerHint by remember { mutableStateOf<String?>(null) }
+    var inPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true || PipController.inPip) }
+    val pipObserved = PipController.inPip
+    LaunchedEffect(pipObserved) { inPip = pipObserved || activity?.isInPictureInPictureMode == true }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var zoomOffset by remember { mutableStateOf(Offset.Zero) }
+    var boxWidthPx by remember { mutableIntStateOf(1) }
+    var introSkipped by remember(state.episodeIndex) { mutableStateOf(false) }
+
+    val currentPositionState = rememberUpdatedState(state.positionMs)
+    val currentPlayerState = rememberUpdatedState(player)
+    val currentPrefsState = rememberUpdatedState(state.prefs)
+    val currentZoomState = rememberUpdatedState(zoomScale)
+    val initialBrightness = remember { activity?.window?.attributes?.screenBrightness ?: -1f }
+
     val wake: () -> Unit = {
         controlsVisible = true
         tick++
     }
 
-    // 进入播放页：隐藏系统栏 + 保持常亮；退出恢复
+    fun showHint(text: String) {
+        centerHint = text
+    }
+
+    LaunchedEffect(centerHint) {
+        if (centerHint != null) {
+            delay(1600)
+            centerHint = null
+        }
+    }
+
+    // 进入播放页：隐藏系统栏 + 保持常亮；退出时恢复系统栏与当前窗口亮度
     DisposableEffect(activity) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
@@ -408,64 +812,487 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            runCatching {
+                window?.attributes = window.attributes.apply { screenBrightness = initialBrightness }
+            }
             controller?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
-    // 播放中控件自动隐藏；任何交互（tick）重置计时
-    LaunchedEffect(controlsVisible, state.isPlaying, tick, dragFraction) {
-        if (controlsVisible && state.isPlaying && dragFraction == null) {
+    fun setWindowBrightness(value: Float) {
+        val window = activity?.window ?: return
+        val lp = window.attributes
+        lp.screenBrightness = value.coerceIn(0.01f, 1f)
+        window.attributes = lp
+    }
+
+    // 画中画进入/退出状态 + 切后台自动 PiP
+    DisposableEffect(lifecycleOwner, state.prefs.autoPip, state.prefs.backgroundAudio, state.isPlaying) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME, Lifecycle.Event.ON_PAUSE -> {
+                    inPip = activity?.isInPictureInPictureMode == true
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    inPip = activity?.isInPictureInPictureMode == true
+                }
+                Lifecycle.Event.ON_DESTROY -> {
+                    inPip = false
+                    PipController.inPip = false
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val enterAutoPip: () -> Unit = {
+        val act = activity
+        val prefsNow = currentPrefsState.value
+        if (act != null && !act.isInPictureInPictureMode && currentPlayerState.value?.isPlaying == true &&
+            prefsNow.autoPip && !prefsNow.backgroundAudio && !state.exitRequested
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    act.enterPictureInPictureMode(
+                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build(),
+                    )
+                    inPip = true
+                }
+            }
+        }
+    }
+    val enterAutoPipState = rememberUpdatedState(enterAutoPip)
+    // Android 12+ 在 onUserLeaveHint（按 Home 时、onPause 之前）进入 PiP 更可靠
+    DisposableEffect(activity) {
+        PipController.onUserLeaveHint = { enterAutoPipState.value() }
+        onDispose {
+            PipController.onUserLeaveHint = null
+            PipController.inPip = false
+        }
+    }
+
+    // 仅在用户主动离页（Home/最近任务，onUserLeaveHint）时自动进 PiP；锁屏走听视频/直接续播，不在息屏时弹小窗
+
+    // 睡眠定时到点退出播放页
+    LaunchedEffect(state.exitRequested) {
+        if (state.exitRequested) {
+            vm.saveProgress()
+            onBack()
+        }
+    }
+
+    // 控件 3.2 秒自动隐藏；锁屏后只隐藏锁按钮
+    val panelOpen = panel != null || speedMenuOpen || sleepMenuOpen
+    LaunchedEffect(controlsVisible, state.isPlaying, tick, dragFraction, panelOpen, locked, state.autoNextCountdown) {
+        if (locked) {
+            if (lockVisible) {
+                delay(3200)
+                lockVisible = false
+            }
+        } else if (controlsVisible && state.isPlaying && dragFraction == null && !panelOpen && state.autoNextCountdown == null) {
             delay(3200)
             controlsVisible = false
         }
     }
+    LaunchedEffect(locked, lockVisible, lockTick) {
+        if (locked && lockVisible) {
+            delay(3200)
+            lockVisible = false
+        }
+    }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (player != null) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
+    // 双击快进提示 850ms 后消失
+    LaunchedEffect(seekNonce) {
+        if (seekSide != null) {
+            delay(850)
+            seekSide = null
+            seekTotal = 0
+        }
+    }
+
+    // 自定义字幕层（支持延迟与字号）；PlayerView 自带字幕视图隐藏，避免双份字幕
+    var displayedCue by remember { mutableStateOf("") }
+    LaunchedEffect(state.cueText, state.subtitleDelayMs, state.subtitleEnabled) {
+        if (!state.subtitleEnabled) {
+            displayedCue = ""
+            return@LaunchedEffect
+        }
+        if (state.cueText.isBlank()) {
+            if (state.subtitleDelayMs > 0) {
+                delay(state.subtitleDelayMs)
+            }
+            displayedCue = ""
+        } else if (state.subtitleDelayMs > 0) {
+            delay(state.subtitleDelayMs)
+            displayedCue = state.cueText
+        } else {
+            displayedCue = state.cueText
+        }
+    }
+    val subtitleSp = when (state.subtitleSizeLevel) {
+        0 -> 14.sp
+        2 -> 22.sp
+        else -> 18.sp
+    }
+
+    fun handleDoubleTap(x: Float) {
+        val w = boxWidthPx.coerceAtLeast(1).toFloat()
+        if (zoomScale > 1.01f && (x < w * 0.18f || x > w * 0.82f)) {
+            zoomScale = 1f
+            zoomOffset = Offset.Zero
+            showHint("已恢复适应画面")
+            return
+        }
+        when {
+            x < w / 3f -> {
+                vm.seekBy(-10_000)
+                if (seekSide == -1) seekTotal += 10 else { seekSide = -1; seekTotal = 10 }
+                seekNonce++
+                wake()
+            }
+            x > w * 2f / 3f -> {
+                vm.seekBy(10_000)
+                if (seekSide == 1) seekTotal += 10 else { seekSide = 1; seekTotal = 10 }
+                seekNonce++
+                wake()
+            }
+            else -> {
+                vm.togglePlay()
+                wake()
+            }
+        }
+    }
+
+    fun captureFrame() {
+        val win = activity?.window
+        if (win == null) {
+            showHint("保存失败")
+            return
+        }
+        val root = win.decorView
+        val w = root.width
+        val h = root.height
+        if (w <= 0 || h <= 0) {
+            showHint("保存失败")
+            return
+        }
+        runCatching {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            PixelCopy.request(win, Rect(0, 0, w, h), bmp, { result ->
+                if (result == PixelCopy.SUCCESS) {
+                    scope.launch(Dispatchers.IO) {
+                        val ok = saveBitmapToGallery(context, bmp)
+                        bmp.recycle()
+                        withContext(Dispatchers.Main) { showHint(if (ok) "已保存" else "保存失败") }
                     }
-                },
-                update = { view -> view.player = player },
-                onRelease = { view -> view.player = null },
-                modifier = Modifier.fillMaxSize(),
-            )
+                } else {
+                    bmp.recycle()
+                    showHint("保存失败")
+                }
+            }, Handler(Looper.getMainLooper()))
+        }.onFailure { showHint("保存失败") }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { boxWidthPx = it.width.coerceAtLeast(1) },
+    ) {
+        if (player != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                        translationX = if (zoomScale > 1f) zoomOffset.x else 0f
+                        translationY = if (zoomScale > 1f) zoomOffset.y else 0f
+                    },
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                            subtitleView?.visibility = View.GONE
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            playerView = this
+                        }
+                    },
+                    update = { view ->
+                        view.player = player
+                        view.resizeMode = when (state.resizeMode) {
+                            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                        view.subtitleView?.visibility = View.GONE
+                    },
+                    onRelease = { view ->
+                        view.player = null
+                        if (playerView === view) playerView = null
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
-        // 点屏幕：隐藏 / 唤出控件
+        // 统一手势层（位于控件层下方，不遮挡控件点击；锁屏时全部手势失效，单击只唤出锁按钮）
         Box(
             Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) {
-                    if (controlsVisible) controlsVisible = false else wake()
+                .pointerInput(locked) {
+                    if (locked) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            waitForUpOrCancellation()
+                            lockVisible = true
+                            lockTick++
+                        }
+                        return@pointerInput
+                    }
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        val up = withTimeoutOrNull(500L) { waitForUpOrCancellation() }
+                        if (up == null) {
+                            suppressTap = true
+                            vm.beginTempSpeed()
+                            tempSpeed = true
+                            waitForUpOrCancellation()
+                            vm.endTempSpeed()
+                            tempSpeed = false
+                            wake()
+                        }
+                    }
+                }
+                .pointerInput(locked) {
+                    if (locked) return@pointerInput
+                    detectTapGestures(
+                        onTap = {
+                            if (suppressTap) {
+                                suppressTap = false
+                            } else if (controlsVisible) {
+                                controlsVisible = false
+                            } else {
+                                wake()
+                            }
+                        },
+                        onDoubleTap = { offset -> handleDoubleTap(offset.x) },
+                    )
+                }
+                .pointerInput(locked, state.durationMs) {
+                    if (locked) return@pointerInput
+                    val width = boxWidthPx.coerceAtLeast(1).toFloat()
+                    var mode = 0 // 0 未定 / 1 横滑 / 2 亮度 / 3 音量 / 4 放大后平移
+                    var startX = 0f
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var startPos = 0L
+                    var startBrightness = 0.5f
+                    var startVolume = 0f
+                    detectDragGestures(
+                        onDragStart = { pos ->
+                            mode = if (currentZoomState.value > 1.01f) 4 else 0
+                            startX = pos.x
+                            totalDx = 0f
+                            totalDy = 0f
+                            startPos = currentPositionState.value
+                            val winBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
+                            startBrightness = if (winBrightness in 0f..1f) winBrightness else 0.5f
+                            startVolume = currentPlayerState.value?.volume ?: 1f
+                        },
+                        onDrag = { change, dragAmount ->
+                            if (mode == 0) {
+                                totalDx += dragAmount.x
+                                totalDy += dragAmount.y
+                                val slop = 16.dp.toPx()
+                                if (abs(totalDx) > slop || abs(totalDy) > slop) {
+                                    mode = if (abs(totalDx) > abs(totalDy)) 1 else if (startX < width / 2f) 2 else 3
+                                    if (mode == 1) totalDx = dragAmount.x else totalDy = dragAmount.y
+                                }
+                            }
+                            if (mode != 0) when (mode) {
+                                1 -> {
+                                    totalDx += dragAmount.x
+                                    val dur = state.durationMs
+                                    val delta = (totalDx / width * 90_000L).toLong()
+                                    val preview = (startPos + delta).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+                                    horizontalPreviewMs = preview
+                                    horizontalDeltaText = (if (delta >= 0) "+" else "") + "${delta / 1000}s"
+                                    change.consume()
+                                }
+                                2 -> {
+                                    totalDy += dragAmount.y
+                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                    val value = (startBrightness - totalDy / (h * 0.7f)).coerceIn(0f, 1f)
+                                    setWindowBrightness(value)
+                                    verticalIndicator = VerticalIndicator(true, value)
+                                    change.consume()
+                                }
+                                3 -> {
+                                    totalDy += dragAmount.y
+                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                    val value = (startVolume - totalDy / (h * 0.7f)).coerceIn(0f, 1f)
+                                    currentPlayerState.value?.volume = value
+                                    verticalIndicator = VerticalIndicator(false, value)
+                                    change.consume()
+                                }
+                                4 -> {
+                                    zoomOffset = Offset(zoomOffset.x + dragAmount.x, zoomOffset.y + dragAmount.y)
+                                    change.consume()
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (mode == 1) {
+                                horizontalPreviewMs?.let { vm.seekTo(it); wake() }
+                            }
+                            horizontalPreviewMs = null
+                            horizontalDeltaText = ""
+                            if (mode == 2 || mode == 3) {
+                                scope.launch {
+                                    delay(800)
+                                    verticalIndicator = null
+                                }
+                            }
+                            mode = 0
+                        },
+                        onDragCancel = {
+                            horizontalPreviewMs = null
+                            horizontalDeltaText = ""
+                            if (mode == 2 || mode == 3) {
+                                scope.launch {
+                                    delay(800)
+                                    verticalIndicator = null
+                                }
+                            }
+                            mode = 0
+                        },
+                    )
+                }
+                .pointerInput(locked) {
+                    if (locked) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var prevDist = 0f
+                        do {
+                            val ev = awaitPointerEvent()
+                            if (ev.changes.size >= 2) {
+                                val p1 = ev.changes[0].position
+                                val p2 = ev.changes[1].position
+                                val dist = (p1 - p2).getDistance()
+                                if (prevDist > 0f && dist > 0f) {
+                                    zoomScale = (zoomScale * dist / prevDist).coerceIn(1f, 3f)
+                                    if (zoomScale <= 1.001f) {
+                                        zoomOffset = Offset.Zero
+                                    } else {
+                                        val pan = ev.changes[0].position - ev.changes[0].previousPosition
+                                        zoomOffset = Offset(zoomOffset.x + pan.x, zoomOffset.y + pan.y)
+                                    }
+                                }
+                                prevDist = dist
+                                ev.changes.forEach { it.consume() }
+                            } else {
+                                prevDist = 0f
+                            }
+                        } while (ev.changes.any { it.pressed })
+                    }
                 },
         )
 
         val request = state.request
+        val pipActive = PipController.inPip || activity?.isInPictureInPictureMode == true || inPip
+
+        // 字幕层
+        if (!pipActive && state.subtitleEnabled && displayedCue.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, bottom = if (controlsVisible) 132.dp else 34.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = displayedCue,
+                    color = Color.White,
+                    fontSize = subtitleSp,
+                    lineHeight = subtitleSp * 1.32f,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        // 状态提示 / 重试
         when {
-            request == null -> BoxScopeCenterHint("没有可播放的内容")
-            state.error != null -> BoxScopeCenterHint(state.error ?: "播放失败", actionText = "重试", onAction = vm::retry)
-            state.sourceResolved && player == null -> BoxScopeCenterHint("暂未接入影视源")
-            state.isBuffering -> CircularProgressIndicator(
+            request == null -> CenterHintBox("没有可播放的内容")
+            state.error != null -> CenterHintBox(state.error ?: "播放失败", actionText = "重试", onAction = vm::retry)
+            state.sourceResolved && player == null -> CenterHintBox("暂未接入影视源")
+            state.isBuffering && !state.ended -> CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 2.dp,
                 modifier = Modifier.align(Alignment.Center).size(34.dp),
             )
         }
 
+        // 播完停在最后一帧：重播按钮（没有倒计时时显示）
+        if (!pipActive && state.ended && state.autoNextCountdown == null && player != null && state.error == null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .scaleClickable {
+                            vm.replayCurrent()
+                            wake()
+                        }
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon(systemName = "arrow.counterclockwise", contentDescription = "重播", tint = Color.White, size = 28.dp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("重播", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        // 锁屏按钮：锁后只显示此按钮
+        if (!pipActive && locked && lockVisible) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp),
+            ) {
+                VideoGlassIconButton(
+                    systemName = "lock.open.fill",
+                    contentDescription = "解锁",
+                    onClick = {
+                        locked = false
+                        wake()
+                    },
+                )
+            }
+        }
+
+        // 控件层：不再用整屏 clickable 盖住下层手势；仅具体按钮消费点击
         AnimatedVisibility(
-            visible = controlsVisible && request != null,
+            visible = !pipActive && !locked && controlsVisible && request != null,
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(200)),
         ) {
@@ -475,112 +1302,250 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.62f),
-                            0.26f to Color.Transparent,
+                            0.28f to Color.Transparent,
                             0.64f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.78f),
+                            1f to Color.Black.copy(alpha = 0.82f),
                         ),
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { wake() },
+                    ),
             ) {
-                // 顶栏：返回 + 标题 + 倍速
-                Row(
+                // 顶栏：返回 + 标题 + 倍速玻璃菜单；下一排为字幕/定时/截图/信息/PiP
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier.size(40.dp).scaleClickable {
-                            vm.saveProgress()
-                            onBack()
-                        },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SfIcon(systemName = "chevron.backward", contentDescription = "返回", tint = Color.White, size = 22.dp)
-                    }
-                    Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                        Text(
-                            text = request?.title.orEmpty(),
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        VideoGlassIconButton(
+                            systemName = "chevron.backward",
+                            contentDescription = "返回",
+                            onClick = {
+                                vm.saveProgress()
+                                onBack()
+                            },
                         )
-                        val episode = vm.currentEpisode()
-                        val sub = if (request?.mediaType == MediaType.Tv && episode != null) {
-                            episodeCode(episode.seasonNumber, episode.episodeNumber) + " · " + episode.name
-                        } else {
-                            ""
-                        }
-                        if (sub.isNotBlank()) {
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                             Text(
-                                text = sub,
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 12.sp,
+                                text = request?.title.orEmpty(),
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val episode = vm.currentEpisode()
+                            val sub = if (request?.mediaType == MediaType.Tv && episode != null) {
+                                episodeCode(episode.seasonNumber, episode.episodeNumber) + " · " + episode.name
+                            } else {
+                                ""
+                            }
+                            if (sub.isNotBlank()) {
+                                Text(
+                                    text = sub,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        // 倍速玻璃菜单
+                        val speedLabel = speedLabel(state.speed)
+                        Box {
+                            Text(
+                                text = speedLabel,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .scaleClickable {
+                                        speedMenuOpen = true
+                                        wake()
+                                    }
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                            GlassPopupMenu(
+                                expanded = speedMenuOpen,
+                                onDismissRequest = { speedMenuOpen = false },
+                                entries = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).map { sp ->
+                                    GlassMenuEntry(
+                                        label = speedLabel(sp),
+                                        selected = abs(sp - state.speed) < 0.01f,
+                                    ) {
+                                        speedMenuOpen = false
+                                        vm.setSpeed(sp)
+                                        wake()
+                                    }
+                                },
+                            )
                         }
                     }
-                    val speedLabel = String.format(Locale.US, "%.2fx", state.speed).let { raw ->
-                        raw.trimEnd('0').trimEnd('.') + "x"
-                    }
-                    Text(
-                        text = speedLabel,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Spacer(Modifier.height(6.dp))
+                    Row(
                         modifier = Modifier
-                            .scaleClickable {
-                                vm.cycleSpeed()
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // 音轨/字幕入口：只有一条音轨且无字幕时不显示不占位
+                        if (state.audioTracks.size > 1 || state.subtitleTracks.isNotEmpty()) {
+                            VideoGlassIconButton(
+                                systemName = "captions.bubble",
+                                contentDescription = "音轨与字幕",
+                                tint = if (state.subtitleEnabled) SystemBlue else Color.White,
+                                onClick = {
+                                    panel = "tracks"
+                                    wake()
+                                },
+                            )
+                        }
+                        // 睡眠定时
+                        Box {
+                            VideoGlassIconButton(
+                                systemName = "timer",
+                                contentDescription = "睡眠定时",
+                                tint = if (state.sleepTimerLabel != null) SystemBlue else Color.White,
+                                onClick = {
+                                    sleepMenuOpen = true
+                                    wake()
+                                },
+                            )
+                            GlassPopupMenu(
+                                expanded = sleepMenuOpen,
+                                onDismissRequest = { sleepMenuOpen = false },
+                                entries = listOf(
+                                    GlassMenuEntry("15 分钟", selected = state.sleepTimerLabel == "15 分钟后暂停") {
+                                        sleepMenuOpen = false; vm.startSleepTimer(15); wake()
+                                    },
+                                    GlassMenuEntry("30 分钟", selected = state.sleepTimerLabel == "30 分钟后暂停") {
+                                        sleepMenuOpen = false; vm.startSleepTimer(30); wake()
+                                    },
+                                    GlassMenuEntry("45 分钟", selected = state.sleepTimerLabel == "45 分钟后暂停") {
+                                        sleepMenuOpen = false; vm.startSleepTimer(45); wake()
+                                    },
+                                    GlassMenuEntry("60 分钟", selected = state.sleepTimerLabel == "60 分钟后暂停") {
+                                        sleepMenuOpen = false; vm.startSleepTimer(60); wake()
+                                    },
+                                    GlassMenuEntry("本集播完", selected = state.sleepTimerLabel == "本集播完暂停") {
+                                        sleepMenuOpen = false; vm.sleepAtEpisodeEnd(); wake()
+                                    },
+                                    GlassMenuEntry("关闭定时", selected = state.sleepTimerLabel == null) {
+                                        sleepMenuOpen = false; vm.cancelSleepTimer(); wake()
+                                    },
+                                ),
+                            )
+                        }
+                        // 截图
+                        VideoGlassIconButton(
+                            systemName = "camera",
+                            contentDescription = "截图",
+                            onClick = {
+                                captureFrame()
                                 wake()
-                            }
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.18f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                            },
+                        )
+                        // 播放信息
+                        VideoGlassIconButton(
+                            systemName = "info.circle",
+                            contentDescription = "播放信息",
+                            onClick = {
+                                panel = "info"
+                                wake()
+                            },
+                        )
+                        // 画中画
+                        VideoGlassIconButton(
+                            systemName = "pip.enter",
+                            contentDescription = "画中画",
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    runCatching {
+                                        activity?.enterPictureInPictureMode(
+                                            PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build(),
+                                        )
+                                    }
+                                }
+                                wake()
+                            },
+                        )
+                        if (state.sleepTimerLabel != null) {
+                            Text(
+                                text = state.sleepTimerLabel.orEmpty(),
+                                color = SystemBlue,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
                 }
 
-                // 中央播放 / 暂停
-                if (player != null) {
+                // 中央播放/暂停（液态玻璃圆钮）
+                if (player != null && !state.ended) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(72.dp)
+                            .size(68.dp)
                             .scaleClickable {
                                 vm.togglePlay()
                                 wake()
                             }
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f)),
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         SfIcon(
                             systemName = if (state.isPlaying) "pause.fill" else "play.fill",
                             contentDescription = if (state.isPlaying) "暂停" else "播放",
                             tint = Color.White,
-                            size = 30.dp,
+                            size = 28.dp,
                         )
                     }
                 }
 
-                // 底部：可拖动进度条 + 时间 + 上一集 / 下一集
+                // 左侧中部锁屏按钮
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 12.dp),
+                ) {
+                    VideoGlassIconButton(
+                        systemName = "lock.fill",
+                        contentDescription = "锁定屏幕",
+                        onClick = {
+                            locked = true
+                            controlsVisible = true
+                            lockVisible = true
+                            lockTick++
+                        },
+                    )
+                }
+
+                // 底部栏：缓冲/进度条 + 时间 + 玻璃控制圆钮（上一集/播放/下一集/选集/画面比例）
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     val duration = state.durationMs.coerceAtLeast(1L)
                     val fraction = dragFraction ?: (state.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    val bufferedFraction = ((state.bufferedMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f))
+                        .coerceAtLeast(fraction)
                     PlayerProgressBar(
                         fraction = fraction,
+                        bufferedFraction = bufferedFraction,
+                        dragging = dragFraction != null,
                         enabled = player != null,
                         onDrag = { f ->
                             dragFraction = f
@@ -593,67 +1558,353 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         },
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = if (dragFraction != null) dragPreviewText else formatClock(state.positionMs),
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.88f),
                             fontSize = 12.sp,
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
                             text = formatClock(state.durationMs),
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.88f),
                             fontSize = 12.sp,
                         )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                     ) {
                         val hasPrev = vm.hasPrevEpisode()
                         val hasNext = vm.hasNextEpisode()
-                        Row(
-                            modifier = Modifier
-                                .scaleClickable(enabled = hasPrev) {
+                        VideoGlassIconButton(
+                            systemName = "backward.end.fill",
+                            contentDescription = "上一集",
+                            tint = Color.White.copy(alpha = if (hasPrev) 1f else 0.35f),
+                            onClick = {
+                                if (hasPrev) {
                                     vm.playPrev()
                                     wake()
                                 }
-                                .alpha(if (hasPrev) 1f else 0.35f)
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SfIcon(systemName = "backward.end.fill", contentDescription = "上一集", tint = Color.White, size = 16.dp)
-                            Spacer(Modifier.width(5.dp))
-                            Text("上一集", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Row(
+                            },
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Box(
                             modifier = Modifier
-                                .scaleClickable(enabled = hasNext) {
+                                .size(52.dp)
+                                .scaleClickable {
+                                    vm.togglePlay()
+                                    wake()
+                                }
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SfIcon(
+                                systemName = if (state.isPlaying) "pause.fill" else "play.fill",
+                                contentDescription = if (state.isPlaying) "暂停" else "播放",
+                                tint = Color.White,
+                                size = 22.dp,
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        VideoGlassIconButton(
+                            systemName = "forward.end.fill",
+                            contentDescription = "下一集",
+                            tint = Color.White.copy(alpha = if (hasNext) 1f else 0.35f),
+                            onClick = {
+                                if (hasNext) {
                                     vm.playNext()
                                     wake()
                                 }
-                                .alpha(if (hasNext) 1f else 0.35f)
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("下一集", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.width(5.dp))
-                            SfIcon(systemName = "forward.end.fill", contentDescription = "下一集", tint = Color.White, size = 16.dp)
+                            },
+                        )
+                        Spacer(Modifier.weight(1f))
+                        // 选集 / 线路面板入口
+                        Text(
+                            text = "选集",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .scaleClickable {
+                                    panel = "episodes"
+                                    wake()
+                                }
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        // 画面比例按钮：适应 / 裁切铺满 / 拉伸
+                        VideoGlassIconButton(
+                            systemName = "aspectratio",
+                            contentDescription = "画面比例",
+                            onClick = {
+                                val mode = vm.cycleResizeMode()
+                                showHint(
+                                    when (mode) {
+                                        1 -> "裁切铺满"
+                                        2 -> "拉伸画面"
+                                        else -> "适应画面"
+                                    },
+                                )
+                                wake()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 跳过片头 / 下一集 胶囊（右下角，压在底栏上方）
+        if (!pipActive && !locked && request != null && player != null && state.error == null) {
+            val episode = vm.currentEpisode()
+            val remaining = state.durationMs - state.positionMs
+            val showSkipIntro = state.prefs.skipIntro && !introSkipped && episode != null &&
+                request.mediaType == MediaType.Tv && state.positionMs in 3000L..180_000L &&
+                !state.ended && state.autoNextCountdown == null
+            val showNextEp = episode != null && request.mediaType == MediaType.Tv &&
+                state.durationMs > 0 && remaining in 1..90_000L && vm.hasNextEpisode() &&
+                !state.ended && state.autoNextCountdown == null
+            if (showSkipIntro || showNextEp) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 148.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (showSkipIntro) {
+                        GlassCapsuleText("跳过片头 +85s") {
+                            vm.seekBy(85_000)
+                            introSkipped = true
+                            wake()
                         }
                     }
+                    if (showNextEp) {
+                        GlassCapsuleText("下一集") {
+                            vm.playNext()
+                            wake()
+                        }
+                    }
+                }
+            }
+            state.autoNextCountdown?.let { n ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 148.dp),
+                ) {
+                    GlassCapsuleText("${n} 秒后播放下一集 · 取消") {
+                        vm.cancelAutoNext()
+                        wake()
+                    }
+                }
+            }
+        }
+
+        // 双击快进/快退圆形涟漪 + 文案
+        seekSide?.let { side ->
+            Box(
+                modifier = Modifier
+                    .align(if (side < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 34.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = (if (side < 0) "-" else "+") + "${seekTotal}s",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        // 横滑预览进度（中央）
+        horizontalPreviewMs?.let { target ->
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "${formatClock(target)} / ${formatClock(state.durationMs)}",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (horizontalDeltaText.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = horizontalDeltaText,
+                        color = if (horizontalDeltaText.startsWith("-")) Color(0xFFFF6B6B) else SystemBlue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        // 左/右上下滑亮度、音量竖向指示条
+        verticalIndicator?.let { ind ->
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SfIcon(
+                    systemName = if (ind.isBrightness) "sun.max.fill" else if (ind.value <= 0.01f) "speaker.slash.fill" else "speaker.wave.2.fill",
+                    contentDescription = null,
+                    tint = Color.White,
+                    size = 18.dp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(6.dp)
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.24f)),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(ind.value.coerceIn(0f, 1f))
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "${(ind.value * 100).toInt()}%",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        // 长按 2 倍速提示
+        if (tempSpeed) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.64f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = "2.0x 快进中",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        // 轻提示：已保存 / 保存失败 / 比例档位切换
+        centerHint?.let { hint ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+            ) {
+                Text(text = hint, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        // 选集/线路、音轨/字幕、播放信息 底部玻璃面板
+        if (!pipActive && panel != null) {
+            val panelType = panel
+            PlayerGlassPanel(onDismiss = { panel = null }) {
+                when (panelType) {
+                    "episodes" -> EpisodeSelectionPanel(
+                        state = state,
+                        currentPositionMs = state.positionMs,
+                        onSelectEpisode = { idx ->
+                            vm.selectEpisode(idx)
+                            panel = null
+                            wake()
+                        },
+                        onSelectLine = { lineIdx ->
+                            vm.selectLine(lineIdx, state.positionMs)
+                            wake()
+                        },
+                    )
+                    "tracks" -> TracksPanel(
+                        state = state,
+                        onSelectAudio = { vm.selectAudio(it) },
+                        onDisableSubtitle = { vm.disableSubtitle() },
+                        onSelectSubtitle = { vm.selectSubtitle(it) },
+                        onDelay = { vm.adjustSubtitleDelay(it) },
+                        onSize = { vm.setSubtitleSizeLevel(it) },
+                    )
+                    "info" -> PlayInfoPanel(state = state)
                 }
             }
         }
     }
 }
 
-/** 可拖动进度条：按下滑动即预览，松手提交 seek（无需依赖 Material Slider 的样式） */
+private fun speedLabel(speed: Float): String {
+    val raw = String.format(Locale.US, "%.2f", speed)
+    return raw.trimEnd('0').trimEnd('.') + "x"
+}
+
+@Composable
+private fun GlassCapsuleText(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .scaleClickable(onClick = onClick)
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.60f))
+            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    )
+}
+
+/** 可拖动进度条：已缓冲白色 40% + 已播白色，拖动时进度点放大 */
 @Composable
 private fun PlayerProgressBar(
     fraction: Float,
+    bufferedFraction: Float,
+    dragging: Boolean,
     enabled: Boolean,
     onDrag: (Float) -> Unit,
     onDragEnd: (Float) -> Unit,
@@ -683,28 +1934,53 @@ private fun PlayerProgressBar(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color.White.copy(alpha = 0.28f)),
-        ) {
+        Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+            val trackH = 4.dp.toPx()
+            val cy = size.height / 2f
+            val top = cy - trackH / 2f
+            val radius = CornerRadius(trackH / 2f, trackH / 2f)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.26f),
+                topLeft = Offset(0f, top),
+                size = Size(size.width, trackH),
+                cornerRadius = radius,
+            )
+            val buf = bufferedFraction.coerceIn(0f, 1f)
+            if (buf > 0f) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.40f),
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width * buf, trackH),
+                    cornerRadius = radius,
+                )
+            }
             val safe = fraction.coerceIn(0f, 1f)
             if (safe > 0f) {
-                Box(Modifier.fillMaxWidth(safe).fillMaxHeight().background(Color.White))
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width * safe, trackH),
+                    cornerRadius = radius,
+                )
             }
+            drawCircle(
+                color = Color.White,
+                radius = (if (dragging) 7.dp else 3.dp).toPx(),
+                center = Offset(size.width * safe, cy),
+            )
         }
     }
 }
 
 @Composable
-private fun BoxScopeCenterHint(
-    text: String,
-    actionText: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    // 借助全局 Box 对齐：外层调用处在 BoxScope 中不可直接拿到，所以用全屏 Box 包一层
+private fun BoxScopeCenterHint(text: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CenterHintContent(text, actionText, onAction)
+    }
+}
+
+@Composable
+private fun CenterHintBox(text: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CenterHintContent(text, actionText, onAction)
     }
@@ -734,6 +2010,307 @@ private fun CenterHintContent(text: String, actionText: String?, onAction: (() -
             )
         }
     }
+}
+
+/* ------------------------------ 底部玻璃面板 ------------------------------ */
+
+@Composable
+private fun PlayerGlassPanel(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xF228282A), Color(0xF21B1B1D))))
+                .background(Color.White.copy(alpha = 0.10f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.28f)),
+            )
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun EpisodeSelectionPanel(
+    state: PlayerUiState,
+    currentPositionMs: Long,
+    onSelectEpisode: (Int) -> Unit,
+    onSelectLine: (Int) -> Unit,
+) {
+    val request = state.request ?: return
+    val episodes = request.episodes
+    val lines = request.playLines
+    Column(Modifier.fillMaxWidth()) {
+        Text("选集", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (lines.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            val currentLineIndex = (request.seasonNumber - 1).coerceIn(0, lines.lastIndex)
+            Text("线路", color = LabelSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                lines.forEachIndexed { index, line ->
+                    val selected = index == currentLineIndex
+                    Text(
+                        text = line.name,
+                        color = if (selected) Color.White else LabelSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .scaleClickable { onSelectLine(index) }
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) SystemBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.10f))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (episodes.isEmpty()) {
+            Text("暂无可选剧集", color = LabelSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 20.dp))
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                contentPadding = PaddingValues(bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                itemsIndexed(episodes, key = { idx, ep -> "${ep.episodeNumber}-$idx" }) { idx, ep ->
+                    val selected = idx == state.episodeIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) SystemBlue.copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable { onSelectEpisode(idx) }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = ep.episodeNumber.toString().padStart(2, '0'),
+                            color = if (selected) SystemBlue else LabelSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(34.dp),
+                        )
+                        Text(
+                            text = ep.name.ifBlank { "第 ${ep.episodeNumber} 集" },
+                            color = if (selected) SystemBlue else LabelPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selected) {
+                            SfIcon(systemName = "waveform", contentDescription = "当前播放", tint = SystemBlue, size = 14.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TracksPanel(
+    state: PlayerUiState,
+    onSelectAudio: (VideoTrackOption) -> Unit,
+    onDisableSubtitle: () -> Unit,
+    onSelectSubtitle: (VideoTrackOption) -> Unit,
+    onDelay: (Long) -> Unit,
+    onSize: (Int) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 520.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Text("音轨与字幕", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (state.audioTracks.size > 1) {
+            Spacer(Modifier.height(12.dp))
+            Text("音轨", color = LabelSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            state.audioTracks.forEach { track ->
+                val selected = track.id == state.selectedAudioId
+                TrackRow(label = track.label, selected = selected) { onSelectAudio(track) }
+            }
+        }
+        if (state.subtitleTracks.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("字幕", color = LabelSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            TrackRow(label = "关闭", selected = !state.subtitleEnabled, onClick = onDisableSubtitle)
+            state.subtitleTracks.forEach { track ->
+                val selected = state.subtitleEnabled && track.id == state.selectedSubtitleId
+                TrackRow(label = track.label, selected = selected) { onSelectSubtitle(track) }
+            }
+            if (state.subtitleEnabled) {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("字幕延迟", color = LabelSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    GlassCapsuleText("-0.5s") { onDelay(-500) }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = String.format(Locale.US, "%+.1fs", state.subtitleDelayMs / 1000f),
+                        color = LabelPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(52.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    GlassCapsuleText("+0.5s") { onDelay(500) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("字幕字号", color = LabelSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    listOf("小", "中", "大").forEachIndexed { idx, label ->
+                        val selected = state.subtitleSizeLevel == idx
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else LabelSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .scaleClickable { onSize(idx) }
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) SystemBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.10f))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun TrackRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) SystemBlue else LabelPrimary,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            SfIcon(systemName = "checkmark", contentDescription = "已选中", tint = SystemBlue, size = 14.dp)
+        }
+    }
+}
+
+@Composable
+private fun PlayInfoPanel(state: PlayerUiState) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 460.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Text("播放信息", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        if (state.videoWidth > 0 && state.videoHeight > 0) {
+            InfoRow("分辨率", "${state.videoWidth} × ${state.videoHeight}")
+        }
+        state.bitrate?.takeIf { it > 0 }?.let { b ->
+            InfoRow("码率", "${b / 1000} kbps")
+        }
+        state.frameRate?.takeIf { it > 0f }?.let { f ->
+            InfoRow("帧率", String.format(Locale.US, "%.2f fps", f))
+        }
+        state.videoCodec?.takeIf { it.isNotBlank() }?.let { InfoRow("视频编码", it) }
+        state.audioCodec?.takeIf { it.isNotBlank() }?.let { InfoRow("音频编码", it) }
+        InfoRow("当前线路", state.currentLineName)
+        val bufStatus = if (state.isBuffering) "缓冲中…" else buildString {
+            append("已缓冲 ")
+            append(formatClock(state.bufferedMs))
+            if (state.durationMs > 0) {
+                append(" / ")
+                append(formatClock(state.durationMs))
+            }
+        }
+        InfoRow("缓冲状态", bufStatus)
+        state.sleepTimerLabel?.let { InfoRow("睡眠定时", it) }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = LabelSecondary, fontSize = 13.sp, modifier = Modifier.width(78.dp))
+        Text(value, color = LabelPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+private suspend fun saveBitmapToGallery(context: Context, bitmap: Bitmap): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "OrbisClone_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/OrbisClone")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return@runCatching false
+        resolver.openOutputStream(uri)?.use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        } ?: return@runCatching false
+        values.clear()
+        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        true
+    }.getOrDefault(false)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

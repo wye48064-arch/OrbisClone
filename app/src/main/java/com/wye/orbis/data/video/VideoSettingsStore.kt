@@ -18,6 +18,15 @@ import javax.crypto.spec.GCMParameterSpec
 
 private val Context.videoSettingsDataStore by preferencesDataStore(name = "orbis_video_settings")
 
+/** 影库播放器可配置项（全局设置里可关/切换；均默认开启 PiP、跳过片头、自动连播） */
+data class VideoPlayerPrefs(
+    val skipIntro: Boolean = true,
+    val autoNext: Boolean = true,
+    val autoPip: Boolean = true,
+    /** true = 后台「听视频」模式（声音继续、画面停），false = 默认自动画中画；两者互斥，优先 PiP */
+    val backgroundAudio: Boolean = false,
+)
+
 /**
  * 影视数据源设置（DataStore）：
  * - 服务地址（默认免 key 代理 https://tmdb.quswer.com/）
@@ -31,6 +40,28 @@ class VideoSettingsStore(private val context: Context) {
         val IMAGE_BASE = stringPreferencesKey("image_base")
         val OFFICIAL_MODE = booleanPreferencesKey("official_mode")
         val API_KEY_ENC = stringPreferencesKey("api_key_enc")
+        val SKIP_INTRO = booleanPreferencesKey("player_skip_intro")
+        val AUTO_NEXT = booleanPreferencesKey("player_auto_next")
+        val AUTO_PIP = booleanPreferencesKey("player_auto_pip")
+        val BACKGROUND_AUDIO = booleanPreferencesKey("player_background_audio")
+    }
+
+    val playerPrefs: Flow<VideoPlayerPrefs> = context.videoSettingsDataStore.data.map { prefs ->
+        VideoPlayerPrefs(
+            skipIntro = prefs[Keys.SKIP_INTRO] ?: true,
+            autoNext = prefs[Keys.AUTO_NEXT] ?: true,
+            autoPip = prefs[Keys.AUTO_PIP] ?: true,
+            backgroundAudio = prefs[Keys.BACKGROUND_AUDIO] ?: false,
+        )
+    }
+
+    suspend fun savePlayerPrefs(prefs: VideoPlayerPrefs) {
+        context.videoSettingsDataStore.edit { p ->
+            p[Keys.SKIP_INTRO] = prefs.skipIntro
+            p[Keys.AUTO_NEXT] = prefs.autoNext
+            p[Keys.AUTO_PIP] = prefs.autoPip
+            p[Keys.BACKGROUND_AUDIO] = prefs.backgroundAudio
+        }
     }
 
     val settings: Flow<VideoSourceConfig> = context.videoSettingsDataStore.data.map { prefs ->

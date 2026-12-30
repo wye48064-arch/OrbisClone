@@ -3,9 +3,11 @@ package com.wye.orbis.ui.video
 import android.app.Application
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,11 +26,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -73,6 +78,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -85,8 +91,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -107,6 +120,7 @@ import com.wye.orbis.data.video.TvEpisode
 import com.wye.orbis.data.video.VideoBrief
 import com.wye.orbis.data.video.VideoCategory
 import com.wye.orbis.data.video.VideoHomeResult
+import com.wye.orbis.data.video.VideoMetadataEnricher
 import com.wye.orbis.data.video.VideoSection
 import com.wye.orbis.data.video.VideoSource
 import com.wye.orbis.data.video.VideoSourceConfig
@@ -124,8 +138,12 @@ import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -175,6 +193,7 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = container.videoRepository
     private val _uiState = MutableStateFlow(VideoHomeUiState())
     val uiState: StateFlow<VideoHomeUiState> = _uiState.asStateFlow()
+    private var enrichJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -245,6 +264,7 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 } else {
+                    enrichJob?.cancel()
                     _uiState.update {
                         it.copy(
                             loading = false,
@@ -253,6 +273,67 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
                             usedSeed = false,
                             error = null,
                         )
+                    }
+                    // 先展示片源原始数据，再后台异步补全：TMDB 横版背景 / clearlogo / 缺失海报，不阻塞首屏
+                    enrichJob = viewModelScope.launch {
+                        val sourceIdAtLoad = selected.id
+                        val sem = Semaphore(3)
+                        val heroLaunch = data.heroes.map { hero ->
+                            launch {
+                                sem.withPermit {
+                                    val meta = container.videoMetadataEnricher.enrich(
+                                        title = hero.brief.title,
+                                        year = hero.brief.year.takeIf { it.isNotBlank() },
+                                        posterUrl = hero.brief.posterPath,
+                                        mediaTypeHint = hero.brief.mediaType,
+                                    )
+                                    if (meta.backdropPath == null && meta.posterPath == null && meta.logoPath == null) return@withPermit
+                                    _uiState.update { st ->
+                                        if (st.selectedSourceId != sourceIdAtLoad) return@update st
+                                        st.copy(
+                                            heroes = st.heroes.map { h ->
+                                                if (h.brief.vodId == hero.brief.vodId && h.brief.sourceId == hero.brief.sourceId) {
+                                                    VideoMetadataEnricher.applyToHero(h, meta)
+                                                } else {
+                                                    h
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        // 分区里没有海报的条目，用 Bangumi / TVmaze 兜底竖版海报
+                        val missingPosters = data.sections
+                            .flatMap { it.items }
+                            .filter { it.sourceId == sourceIdAtLoad && it.posterPath.isNullOrBlank() }
+                            .distinctBy { it.sourceKey }
+                            .take(18)
+                        val briefLaunch = missingPosters.map { brief ->
+                            launch {
+                                sem.withPermit {
+                                    val meta = container.videoMetadataEnricher.enrich(
+                                        title = brief.title,
+                                        year = brief.year.takeIf { it.isNotBlank() },
+                                        posterUrl = brief.posterPath,
+                                        mediaTypeHint = brief.mediaType,
+                                    )
+                                    if (meta.posterPath == null && meta.backdropPath == null) return@withPermit
+                                    _uiState.update { st ->
+                                        if (st.selectedSourceId != sourceIdAtLoad) return@update st
+                                        val updated = VideoMetadataEnricher.applyToBrief(brief, meta)
+                                        st.copy(
+                                            sections = st.sections.map { sec ->
+                                                if (sec.items.none { it.sourceKey == brief.sourceKey }) sec
+                                                else sec.copy(items = sec.items.map { if (it.sourceKey == brief.sourceKey) updated else it })
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        heroLaunch.forEach { it.join() }
+                        briefLaunch.forEach { it.join() }
                     }
                 }
                 return@launch
@@ -340,6 +421,7 @@ fun VideoScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    var sourceMenuOpen by remember { mutableStateOf(false) }
 
     // 所有 Hero 页的主色（按 媒体:tmdbId 缓存）；滑动时按页面进度在相邻两页主色间实时线性插值，
     // 拖到一半正好是两页中间色，松手吸附过程中颜色随分页进度连续过渡
@@ -393,6 +475,7 @@ fun VideoScreen(
                                     pagerState = heroPagerState,
                                     pageScrollInProgress = listState.isScrollInProgress,
                                     pageVisible = pageResumed,
+                                    menuOpen = sourceMenuOpen,
                                     onOpenDetail = onOpenDetail,
                                 )
                             }
@@ -436,6 +519,8 @@ fun VideoScreen(
             ) {
                 SourceSwitcherCapsule(
                     state = state,
+                    expanded = sourceMenuOpen,
+                    onExpandedChange = { sourceMenuOpen = it },
                     onRefresh = vm::refresh,
                     onOpenLibrary = {
                         if (state.selectedSourceId == VideoSourceIds.TMDB) {
@@ -472,163 +557,254 @@ fun VideoScreen(
 @Composable
 private fun SourceSwitcherCapsule(
     state: VideoHomeUiState,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenHistory: () -> Unit,
     onSelectSource: (String) -> Unit,
     onOpenSources: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
     val imported = state.importedSources
     val showImportEntry = imported.isEmpty()
-    val itemCount = 3 + 1 + imported.size + (if (showImportEntry) 1 else 0) + 1
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    // GlasmioMenu 的内容高度由默认项高度推导：固定 4 项（刷新/资源库/观看记录/片源管理，各 44dp）
-    // + 分隔线区域 8.5dp + 玻璃上下内边距 20dp = 204.5dp；其余留给可滚动的源列表。
-    // 用 heightOverride 把整个菜单高度限制在屏高 60% 以内，源多时只滚动中间列表。
-    val menuFixedChrome = 204.5.dp
-    val sourceListMaxHeight = (screenHeight * 0.6f - menuFixedChrome).coerceAtLeast(44.dp)
-    val sourceListCount = 1 + imported.size + (if (showImportEntry) 1 else 0)
-    val sourceListHeight = minOf(44.dp * sourceListCount, sourceListMaxHeight)
-    val menuHeight = menuFixedChrome + sourceListHeight
-    val sourceScrollState = rememberScrollState()
-    val currentSourceRequester = remember { BringIntoViewRequester() }
+    val density = LocalDensity.current
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 顶部 3 个固定项(132) + 底部片源管理(44) + 两条分隔线(约14) + 容器上下留白(12)
+    val fixedChrome = 202.dp
+    // 菜单整体高度上限 = 屏幕高度 60%，列表区吃掉固定项以外的剩余空间
+    val menuMaxHeight = screenHeight * 0.6f
+    val sourceListMaxHeight = (menuMaxHeight - fixedChrome - 12.dp).coerceAtLeast(0.dp)
+    val sourceRowCount = 1 + imported.size + (if (showImportEntry) 1 else 0)
+    val sourceListHeight = minOf(44.dp * sourceRowCount, sourceListMaxHeight)
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(expanded) {
-        if (expanded) {
-            // 等菜单内容完成布局后，把当前源滚到列表可见区域
-            delay(120)
-            runCatching { currentSourceRequester.bringIntoView() }
+    val progress = remember { Animatable(0f) }
+    var visible by remember { mutableStateOf(false) }
+
+    fun close() {
+        onExpandedChange(false)
+    }
+
+    fun closeThenNavigate(action: () -> Unit) {
+        close()
+        scope.launch {
+            delay(220)
+            action()
         }
     }
-    GlasmioMenu(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        itemCount = itemCount,
-        heightOverride = menuHeight,
-        anchor = { open ->
-            GlasmioButton(onClick = open) {
-                SfIcon(
-                    systemName = "film",
-                    contentDescription = null,
-                    tint = Color.White,
-                    size = 15.dp,
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = state.selectedSourceName,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(3.dp))
-                SfIcon(
-                    systemName = "chevron.down",
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.72f),
-                    size = 10.dp,
-                )
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            visible = true
+            progress.animateTo(1f, tween(200))
+            delay(60)
+            val selectedIndex = if (state.selectedSourceId == VideoSourceIds.TMDB) {
+                0
+            } else {
+                1 + imported.indexOfFirst { it.id == state.selectedSourceId }.coerceAtLeast(0)
             }
-        },
-    ) { backdrop, close ->
-        // 进内页前先完整关闭菜单，避免菜单残影被带进新页面
-        fun closeThenNavigate(action: () -> Unit) {
-            close()
-            // 立即收起展开状态让 Popup 开始关闭，等动画结束后再跳转，避免带着菜单残影进新页面
-            expanded = false
-            scope.launch {
-                delay(280)
-                action()
-            }
+            runCatching { listState.scrollToItem(selectedIndex.coerceIn(0, (sourceRowCount - 1).coerceAtLeast(0))) }
+        } else if (visible) {
+            progress.animateTo(0f, tween(200))
+            visible = false
         }
-        // 顶部三项固定不滚动
-        GlasmioMenuItem(
-            "刷新首页",
-            {
-                close()
-                onRefresh()
-            },
-            systemName = "arrow.clockwise",
-            backdrop = backdrop,
-        )
-        GlasmioMenuItem(
-            "资源库",
-            { closeThenNavigate(onOpenLibrary) },
-            systemName = "square.grid.2x2",
-            backdrop = backdrop,
-        )
-        GlasmioMenuItem(
-            "观看记录",
-            { closeThenNavigate(onOpenHistory) },
-            systemName = "clock.arrow.circlepath",
-            backdrop = backdrop,
-        )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-                .height(0.5.dp)
-                .background(Color.White.copy(alpha = 0.16f)),
-        )
-        // 只有源列表区域上下滚动；高度受屏高 60% 上限约束，当前源打开时滚到可见位置
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = sourceListMaxHeight)
-                .verticalScroll(sourceScrollState),
-        ) {
-            GlasmioMenuItem(
-                VideoSourceIds.TMDB_NAME,
-                {
-                    close()
-                    onSelectSource(VideoSourceIds.TMDB)
-                },
-                systemName = if (state.selectedSourceId == VideoSourceIds.TMDB) "checkmark" else "film",
-                backdrop = backdrop,
-                modifier = if (state.selectedSourceId == VideoSourceIds.TMDB) {
-                    Modifier.bringIntoViewRequester(currentSourceRequester)
-                } else {
-                    Modifier
-                },
+    }
+
+    Box {
+        GlasmioButton(onClick = { onExpandedChange(!expanded) }) {
+            SfIcon(
+                systemName = "film",
+                contentDescription = null,
+                tint = Color.White,
+                size = 15.dp,
             )
-            imported.forEach { source ->
-                GlasmioMenuItem(
-                    source.name,
-                    {
-                        close()
-                        onSelectSource(source.id)
-                    },
-                    systemName = if (state.selectedSourceId == source.id) "checkmark" else "film",
-                    backdrop = backdrop,
-                    modifier = if (state.selectedSourceId == source.id) {
-                        Modifier.bringIntoViewRequester(currentSourceRequester)
-                    } else {
-                        Modifier
-                    },
-                )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = state.selectedSourceName,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(3.dp))
+            SfIcon(
+                systemName = "chevron.down",
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.72f),
+                size = 10.dp,
+            )
+        }
+        if (visible) {
+            val edgePx = with(density) { 12.dp.roundToPx() }
+            val gapPx = with(density) { 6.dp.roundToPx() }
+            val bottomInsetPx = with(density) { bottomInset.roundToPx() }
+            // 悬浮底栏高度约 70dp + 与底栏留 8dp，换源菜单底部不能压住底栏
+            val bottomBarPx = with(density) { 78.dp.roundToPx() }
+            val positionProvider = remember(edgePx, gapPx, bottomInsetPx, bottomBarPx) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize,
+                    ): IntOffset {
+                        val maxX = (windowSize.width - popupContentSize.width - edgePx).coerceAtLeast(edgePx)
+                        val x = anchorBounds.left.coerceIn(edgePx, maxX)
+                        val bottomLimit = windowSize.height - bottomInsetPx - bottomBarPx - edgePx
+                        val below = anchorBounds.bottom + gapPx
+                        val above = anchorBounds.top - popupContentSize.height - gapPx
+                        val y = if (below + popupContentSize.height <= bottomLimit) {
+                            below
+                        } else if (above >= edgePx) {
+                            above
+                        } else {
+                            (bottomLimit - popupContentSize.height).coerceAtLeast(edgePx)
+                        }
+                        return IntOffset(x, y)
+                    }
+                }
             }
-            if (showImportEntry) {
-                GlasmioMenuItem(
-                    "导入片源…",
-                    { closeThenNavigate(onOpenSources) },
-                    systemName = "square.and.arrow.down",
-                    backdrop = backdrop,
-                )
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = { close() },
+                properties = PopupProperties(focusable = true),
+            ) {
+                val shape = RoundedCornerShape(16.dp)
+                val a = progress.value
+                Column(
+                    modifier = Modifier
+                        .width(236.dp)
+                        .graphicsLayer {
+                            val s = 0.9f + 0.1f * a
+                            scaleX = s
+                            scaleY = s
+                            alpha = a
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
+                        .shadow(16.dp, shape, clip = false)
+                        .clip(shape)
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0xE629292B), Color(0xE21B1B1D))),
+                        )
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+                        .padding(vertical = 6.dp),
+                ) {
+                    SourceMenuRow("刷新首页", "arrow.clockwise") {
+                        close()
+                        onRefresh()
+                    }
+                    SourceMenuRow("资源库", "square.grid.2x2") {
+                        closeThenNavigate(onOpenLibrary)
+                    }
+                    SourceMenuRow("观看记录", "clock.arrow.circlepath") {
+                        closeThenNavigate(onOpenHistory)
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 3.dp)
+                            .height(0.5.dp)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = sourceListMaxHeight)
+                            .height(sourceListHeight),
+                    ) {
+                        item(key = "source-tmdb") {
+                            SourceMenuRow(
+                                label = VideoSourceIds.TMDB_NAME,
+                                icon = "film",
+                                selected = state.selectedSourceId == VideoSourceIds.TMDB,
+                                showCheck = state.selectedSourceId == VideoSourceIds.TMDB,
+                            ) {
+                                close()
+                                onSelectSource(VideoSourceIds.TMDB)
+                            }
+                        }
+                        itemsIndexed(imported, key = { _, source -> "source-${source.id}" }) { _, source ->
+                            SourceMenuRow(
+                                label = source.name,
+                                icon = "film",
+                                selected = state.selectedSourceId == source.id,
+                                showCheck = state.selectedSourceId == source.id,
+                            ) {
+                                close()
+                                onSelectSource(source.id)
+                            }
+                        }
+                        if (showImportEntry) {
+                            item(key = "source-import") {
+                                SourceMenuRow("导入片源…", "square.and.arrow.down") {
+                                    closeThenNavigate(onOpenSources)
+                                }
+                            }
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 3.dp)
+                            .height(0.5.dp)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    )
+                    SourceMenuRow("片源管理", "slider.horizontal.3") {
+                        closeThenNavigate(onOpenSources)
+                    }
+                }
             }
         }
-        // 底部固定入口
-        GlasmioMenuItem(
-            "片源管理",
-            { closeThenNavigate(onOpenSources) },
-            systemName = "slider.horizontal.3",
-            backdrop = backdrop,
-        )
     }
 }
 
-/* ------------------------------ 主色提取 ------------------------------ */
+@Composable
+private fun SourceMenuRow(
+    label: String,
+    icon: String,
+    selected: Boolean = false,
+    showCheck: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .scaleClickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SfIcon(
+            systemName = icon,
+            contentDescription = null,
+            tint = if (selected) Color.White else Color.White.copy(alpha = 0.82f),
+            size = 15.dp,
+        )
+        Spacer(Modifier.width(9.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (showCheck) {
+            Spacer(Modifier.width(6.dp))
+            SfIcon(
+                systemName = "checkmark",
+                contentDescription = "当前数据源",
+                tint = Color(0xFF0A84FF),
+                size = 14.dp,
+            )
+        }
+    }
+}/* ------------------------------ 主色提取 ------------------------------ */
 
 private val ambientColorCache = ConcurrentHashMap<String, Color>()
 
@@ -730,6 +906,7 @@ private fun HeroCarousel(
     pagerState: PagerState,
     pageScrollInProgress: Boolean,
     pageVisible: Boolean,
+    menuOpen: Boolean,
     onOpenDetail: (VideoBrief) -> Unit,
 ) {
     if (heroes.isEmpty()) return
@@ -737,18 +914,19 @@ private fun HeroCarousel(
     val context = LocalContext.current
     var isTouching by remember { mutableStateOf(false) }
     val pageScrollState = rememberUpdatedState(pageScrollInProgress)
+    val menuOpenState = rememberUpdatedState(menuOpen)
 
-    // 5 秒无操作自动滑到下一页：手指按住、分页滑动或页面纵向滚动时暂停并重新计时；
+    // 5 秒无操作自动滑到下一页：手指按住、分页滑动、页面纵向滚动或换源菜单展开时暂停并重新计时；
     // 离开影库 Tab（切 Tab 或进详情）时本页离场，LaunchedEffect 取消，自动轮播停止。
-    LaunchedEffect(heroes.size, pagerState, pageVisible) {
-        if (heroes.size <= 1 || !pageVisible) return@LaunchedEffect
+    LaunchedEffect(heroes.size, pagerState, pageVisible, menuOpen) {
+        if (heroes.size <= 1 || !pageVisible || menuOpen) return@LaunchedEffect
         while (true) {
             // 先等交互完全结束（手指离开、分页与页面都不在滚动）
-            snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value }
+            snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value || menuOpenState.value }
                 .first { !it }
             // 连续空闲 5 秒才自动翻页；期间任何触摸 / 滚动都会打断并重新计时
             val interrupted = withTimeoutOrNull(5000L) {
-                snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value }
+                snapshotFlow { isTouching || pagerState.isScrollInProgress || pageScrollState.value || menuOpenState.value }
                     .first { it }
             }
             if (interrupted == null) {
@@ -851,9 +1029,9 @@ private fun HeroCarousel(
                         .align(Alignment.TopCenter)
                         .graphicsLayer {
                             // 背景净位移 = 页面滑动距离 × 0.3（同向）：页面自身已随 Pager 移动 (page-pos)*屏宽，
-                            // 这里反向补 0.7 倍，使背景只走了 0.3 倍距离，形成视差
+                            // 这里反向补 0.7 倍，使背景只走了 0.3 倍距离，形成视差；换源菜单展开时暂停视差位移
                             val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                            translationX = 0.7f * (pos - page) * pageWidthPx
+                            translationX = if (menuOpenState.value) 0f else 0.7f * (pos - page) * pageWidthPx
                         }
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
@@ -868,25 +1046,27 @@ private fun HeroCarousel(
                 ) {
                     val bgUrl = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
                     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0C))) {
-                        if (isThirdParty) {
-                            // 第三方源只有竖版海报：同图高斯模糊 + 压暗到约 0.55 当氛围层，避免直接拉满背景糊成一片
+                        val backdrop = hero.brief.backdropPath
+                        if (isThirdParty && backdrop.isNullOrBlank()) {
+                            // 第三方源暂无 TMDB 横版背景：用补全到/源站的竖版海报全屏兜底（不模糊、不做小卡），
+                            // 大图候选 + Size.ORIGINAL + FilterQuality.High，Crop + TopCenter 与 TMDB 保持同一布局
                             val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
                             if (!rawPoster.isNullOrBlank()) {
                                 CmsPosterImage(
                                     rawUrl = rawPoster,
-                                    contentDescription = null,
+                                    contentDescription = hero.brief.title,
                                     contentScale = ContentScale.Crop,
                                     alignment = Alignment.TopCenter,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .blur(26.dp)
-                                        .graphicsLayer { alpha = 0.55f },
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         } else if (!bgUrl.isNullOrBlank()) {
-                            // TMDB：w1280 横版 backdrop，保持原来的铺满裁切方式
+                            // TMDB 横版 backdrop（含为第三方源补全到的 TMDB 背景）：w1280 铺满裁切，保持原样
                             AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(bgUrl).build(),
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(bgUrl)
+                                    .apply { if (isThirdParty) crossfade(180) }
+                                    .build(),
                                 contentDescription = hero.brief.title,
                                 contentScale = ContentScale.Crop,
                                 alignment = Alignment.TopCenter,
@@ -932,59 +1112,49 @@ private fun HeroCarousel(
                         ),
                     ),
                 )
-                if (isThirdParty) {
-                    // 第三方源：清晰竖版海报卡 + 标题/评分/年份/简介排在卡片下方，互不重叠；整页随 Pager 正常横移
-                    CmsHeroContent(
-                        hero = hero,
-                        heroHeight = heroHeight,
-                        screenWidth = maxWidth,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(start = 24.dp, end = 24.dp, bottom = 30.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        val logoUrl = imageUrl(imageBase, "w500", hero.logoPath)
-                        if (logoUrl != null) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(logoUrl).crossfade(220).build(),
-                                contentDescription = hero.brief.title,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .widthIn(max = 210.dp)
-                                    .fillMaxWidth(0.55f)
-                                    .height(64.dp),
-                            )
-                        } else {
-                            Text(
-                                text = hero.brief.title,
-                                color = LabelPrimary,
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                lineHeight = 32.sp,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        HeroMetaRow(hero)
-                        if (hero.brief.overview.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = hero.brief.overview,
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, bottom = 30.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val logoUrl = imageUrl(imageBase, "w500", hero.logoPath)
+                    if (logoUrl != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current).data(logoUrl).crossfade(220).build(),
+                            contentDescription = hero.brief.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .widthIn(max = 210.dp)
+                                .fillMaxWidth(0.55f)
+                                .height(64.dp),
+                        )
+                    } else {
+                        Text(
+                            text = hero.brief.title,
+                            color = LabelPrimary,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 32.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    HeroMetaRow(hero)
+                    if (hero.brief.overview.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = hero.brief.overview,
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -994,79 +1164,6 @@ private fun HeroCarousel(
             current = pagerState.currentPage.coerceIn(0, heroes.lastIndex),
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
         )
-    }
-}
-
-/**
- * 第三方源 Hero 前景：清晰竖版海报卡（约屏宽 38%，2:3，圆角 12dp，轻阴影）+ 海报下方标题 / 评分 / 年份 / 简介。
- * 文字与海报分区排版，互不重叠；整个前景随 Pager 页面一起横移，不单独做视差。
- */
-@Composable
-private fun CmsHeroContent(
-    hero: HeroItem,
-    heroHeight: Dp,
-    screenWidth: Dp,
-    modifier: Modifier = Modifier,
-) {
-    // 常规屏高下取屏宽 38%；矮屏按可用高度收缩，保证卡片与文字都在 55% Hero 内完整可见
-    val posterWidth = minOf(
-        screenWidth * 0.38f,
-        (heroHeight - 198.dp).coerceAtLeast(90.dp) * (2f / 3f),
-    )
-    val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 70.dp, bottom = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(posterWidth)
-                .aspectRatio(2f / 3f)
-                .shadow(
-                    elevation = 10.dp,
-                    shape = RoundedCornerShape(12.dp),
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.45f),
-                    spotColor = Color.Black.copy(alpha = 0.45f),
-                )
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceElevated),
-        ) {
-            if (!rawPoster.isNullOrBlank()) {
-                CmsPosterImage(
-                    rawUrl = rawPoster,
-                    contentDescription = hero.brief.title,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = hero.brief.title,
-            color = LabelPrimary,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(6.dp))
-        HeroMetaRow(hero)
-        if (hero.brief.overview.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = hero.brief.overview,
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 

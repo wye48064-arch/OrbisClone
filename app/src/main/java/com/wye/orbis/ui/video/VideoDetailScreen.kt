@@ -81,12 +81,16 @@ import com.wye.orbis.data.video.VideoCast
 import com.wye.orbis.data.video.VideoDetail
 import com.wye.orbis.data.video.VideoFavorite
 import com.wye.orbis.data.video.VideoSourceConfig
+import com.wye.orbis.data.video.VideoMetadata
+import com.wye.orbis.data.video.VideoMetadataEnricher
 import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.episodeWatchedKey
 import com.wye.orbis.data.video.imageUrl
 import com.wye.orbis.data.video.movieWatchedKey
 import com.wye.orbis.data.video.showWatchedKey
+import com.wye.orbis.ui.components.GlassMenuEntry
+import com.wye.orbis.ui.components.GlassPopupMenu
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
@@ -124,6 +128,7 @@ data class VideoDetailUiState(
     val watchedKeys: Set<String> = emptySet(),
     val progress: WatchProgress? = null,
     val mediaInfo: MediaInfoCards? = null,
+    val metadata: VideoMetadata? = null,
 )
 
 class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle) : AndroidViewModel(app) {
@@ -213,6 +218,25 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 )
             }
             if (mediaType == MediaType.Tv && initialSeason != null) loadSeason(initialSeason)
+            if (detail.isCms) {
+                // 先展示片源数据，再后台补 TMDB 横版背景 / 剧照 / 演员头像 / 简介空缺；不覆盖线路与集数
+                viewModelScope.launch {
+                    val meta = container.videoMetadataEnricher.enrich(
+                        title = detail.title,
+                        year = detail.year.takeIf { it.isNotBlank() },
+                        posterUrl = detail.posterPath,
+                        mediaTypeHint = detail.mediaType,
+                    )
+                    _uiState.update { st ->
+                        val cur = st.detail
+                        if (cur == null || cur.vodId != detail.vodId || cur.sourceId != detail.sourceId) {
+                            st
+                        } else {
+                            st.copy(metadata = meta, detail = VideoMetadataEnricher.applyToDetail(cur, meta))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -225,24 +249,69 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 )
             }
             val currentDetail = _uiState.value.detail
-            val episodes: List<TvEpisode> = if (currentDetail?.isCms == true) {
+            if (currentDetail?.isCms == true) {
+                // 先立刻展示片源集数（用片源海报兜底），再后台补 TMDB 剧照，避免切换季时干等网络
                 val line = currentDetail.playLines.getOrNull(seasonNumber - 1)
-                line?.episodes.orEmpty().mapIndexed { index, ep ->
+                val sourcePoster = currentDetail.posterPath?.takeIf { it.isNotBlank() }
+                val sourceEpisodes = line?.episodes.orEmpty().mapIndexed { index, ep ->
                     TvEpisode(
                         seasonNumber = seasonNumber,
                         episodeNumber = index + 1,
                         name = ep.title,
                         overview = "",
-                        stillPath = null,
+                        stillPath = sourcePoster,
                         runtime = null,
                         airDate = null,
                         score = null,
                         url = ep.url,
                     )
                 }
-            } else {
-                runCatching { repository.fetchSeason(tmdbId, seasonNumber) }.getOrDefault(emptyList())
+                if (_uiState.value.selectedSeason == seasonNumber) {
+                    val first = sourceEpisodes.minByOrNull { it.episodeNumber }?.episodeNumber ?: 1
+                    val keep = sourceEpisodes.any { it.episodeNumber == _uiState.value.selectedEpisode }
+                    _uiState.update {
+                        it.copy(
+                            episodes = sourceEpisodes,
+                            episodesLoading = false,
+                            selectedEpisode = if (keep) it.selectedEpisode else first,
+                        )
+                    }
+                }
+                if (sourceEpisodes.isNotEmpty()) {
+                    viewModelScope.launch {
+                        val meta = runCatching {
+                            container.videoMetadataEnricher.enrich(
+                                title = currentDetail.title,
+                                year = currentDetail.year.takeIf { it.isNotBlank() },
+                                posterUrl = currentDetail.posterPath,
+                                mediaTypeHint = currentDetail.mediaType,
+                            )
+                        }.getOrNull()
+                        val stills = if (meta != null) {
+                            runCatching { container.videoMetadataEnricher.stillsForSeason(meta, seasonNumber) }.getOrDefault(emptyMap())
+                        } else {
+                            emptyMap()
+                        }
+                        val fallbackPoster = sourcePoster ?: meta?.posterPath?.takeIf { it.isNotBlank() }
+                        if (stills.isEmpty() && fallbackPoster == sourcePoster) return@launch
+                        _uiState.update { st ->
+                            val cur = st.detail
+                            if (st.selectedSeason != seasonNumber || cur == null || cur.vodId != currentDetail.vodId) {
+                                st
+                            } else {
+                                st.copy(
+                                    episodes = st.episodes.map { ep ->
+                                        val next = stills[ep.episodeNumber]?.takeIf { it.isNotBlank() } ?: fallbackPoster
+                                        if (ep.stillPath == next) ep else ep.copy(stillPath = next)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                return@launch
             }
+            val episodes: List<TvEpisode> = runCatching { repository.fetchSeason(tmdbId, seasonNumber) }.getOrDefault(emptyList())
             if (_uiState.value.selectedSeason == seasonNumber) {
                 val first = episodes.minByOrNull { it.episodeNumber }?.episodeNumber ?: 1
                 val keep = episodes.any { it.episodeNumber == _uiState.value.selectedEpisode }
@@ -350,6 +419,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 fromStart = fromStart,
                 sourceId = d.sourceId,
                 vodId = d.vodId,
+                playLines = d.playLines,
             )
         } else {
             val ep = TvEpisode(0, 0, d.title, d.overview, d.backdropPath, d.runtimeMinutes, d.releaseDate, d.score)
@@ -394,6 +464,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
             episodeIndex = index,
             sourceId = d.sourceId,
             vodId = d.vodId,
+            playLines = d.playLines,
         )
     }
 }
@@ -554,33 +625,24 @@ fun VideoDetailScreen(
                             contentDescription = "更多",
                             onClick = { menuOpen = true },
                         )
-                        DropdownMenu(
+                        GlassPopupMenu(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
-                            containerColor = SurfaceElevated,
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (state.isFavorite) "取消收藏" else "收藏", color = LabelPrimary) },
-                                onClick = {
+                            entries = listOf(
+                                GlassMenuEntry(if (state.isFavorite) "取消收藏" else "收藏") {
                                     menuOpen = false
                                     vm.toggleFavorite()
                                 },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (state.isWatched) "取消已看" else "标记已看", color = LabelPrimary) },
-                                onClick = {
+                                GlassMenuEntry(if (state.isWatched) "取消已看" else "标记已看") {
                                     menuOpen = false
                                     vm.toggleWatched()
                                 },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("刷新", color = LabelPrimary) },
-                                onClick = {
+                                GlassMenuEntry("刷新") {
                                     menuOpen = false
                                     vm.refresh()
                                 },
-                            )
-                        }
+                            ),
+                        )
                     }
                 }
             }
@@ -735,7 +797,7 @@ private fun DetailInfo(
             contentAlignment = Alignment.Center,
         ) {
             if (hasProgress) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(SystemBlue.copy(alpha = 0.30f)))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).align(Alignment.CenterStart).background(SystemBlue.copy(alpha = 0.30f)))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SfIcon(systemName = "play.fill", contentDescription = null, tint = PureBlack, size = 16.dp)
@@ -931,26 +993,20 @@ private fun TvEpisodeSection(
                     Spacer(Modifier.width(4.dp))
                     SfIcon(systemName = "chevron.down", contentDescription = "选择季", tint = LabelPrimary, size = 12.dp)
                 }
-                DropdownMenu(
+                GlassPopupMenu(
                     expanded = seasonMenuOpen,
                     onDismissRequest = { seasonMenuOpen = false },
-                    containerColor = SurfaceElevated,
-                ) {
-                    seasons.forEach { season ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = season.name + if (season.episodeCount > 0) "（${season.episodeCount} 集）" else "",
-                                    color = if (season.seasonNumber == selectedSeason) SystemBlue else LabelPrimary,
-                                )
-                            },
+                    entries = seasons.map { season ->
+                        GlassMenuEntry(
+                            label = season.name + if (season.episodeCount > 0) "（${season.episodeCount} 集）" else "",
+                            selected = season.seasonNumber == selectedSeason,
                             onClick = {
                                 seasonMenuOpen = false
                                 onSelectSeason(season.seasonNumber)
                             },
                         )
-                    }
-                }
+                    },
+                )
             }
             // 右箭头：下一季
             Box(
@@ -986,31 +1042,20 @@ private fun TvEpisodeSection(
                 ) {
                     SfIcon(systemName = "ellipsis", contentDescription = "本季更多", tint = LabelPrimary, size = 18.dp)
                 }
-                DropdownMenu(
+                GlassPopupMenu(
                     expanded = moreMenuOpen,
                     onDismissRequest = { moreMenuOpen = false },
-                    containerColor = SurfaceElevated,
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (allEpisodesWatched) "取消本季已看" else "标记本季已看",
-                                color = LabelPrimary,
-                            )
-                        },
-                        onClick = {
+                    entries = listOf(
+                        GlassMenuEntry(if (allEpisodesWatched) "取消本季已看" else "标记本季已看") {
                             moreMenuOpen = false
                             onToggleSeasonWatched()
                         },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("刷新本季", color = LabelPrimary) },
-                        onClick = {
+                        GlassMenuEntry("刷新本季") {
                             moreMenuOpen = false
                             onRefreshSeason()
                         },
-                    )
-                }
+                    ),
+                )
             }
         }
 
@@ -1112,13 +1157,32 @@ private fun EpisodeStillCard(
 ) {
     Column(Modifier.width(232.dp).scaleClickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+            val stillUrl = imageUrl(imageBase, "w500", episode.stillPath)
+        if (stillUrl != null) {
             RemoteImage(
-                url = imageUrl(imageBase, "w500", episode.stillPath),
+                url = stillUrl,
                 contentDescription = episode.name,
                 modifier = Modifier.fillMaxSize(),
                 corner = 12.dp,
                 backgroundColor = SurfaceElevated,
             )
+        } else {
+            // 没有补全剧照也没有本片海报：纯色底 + 集数文字，不留纯黑空卡
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SurfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "第 ${episode.episodeNumber} 集",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
             if (selected) {
                 Box(Modifier.matchParentSize().border(2.dp, Color.White, RoundedCornerShape(12.dp)))
             }
@@ -1204,28 +1268,24 @@ private fun CastSection(cast: List<VideoCast>, imageBase: String) {
         ) {
             itemsIndexed(cast) { _, person ->
                 Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(SurfaceElevated),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val url = imageUrl(imageBase, "w185", person.profilePath)
-                        if (url != null) {
+                    val url = imageUrl(imageBase, "w185", person.profilePath)
+                    if (url != null) {
+                        Box(
+                            modifier = Modifier.size(64.dp).clip(CircleShape).background(SurfaceElevated),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             AsyncImage(
                                 model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(180).build(),
                                 contentDescription = person.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
-                        } else {
-                            SfIcon(
-                                systemName = "person.fill",
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.45f),
-                                size = 26.dp,
-                            )
                         }
+                        Spacer(Modifier.height(6.dp))
+                    } else {
+                        // 没有头像时不留灰色占位圆，只保留姓名 + 角色文字
+                        Spacer(Modifier.height(2.dp))
                     }
-                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = person.name,
                         color = LabelPrimary,
@@ -1245,14 +1305,6 @@ private fun CastSection(cast: List<VideoCast>, imageBase: String) {
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
-                    if (person.character.isNotBlank()) {
-                        Text(
-                            text = "演员",
-                            color = LabelSecondary.copy(alpha = 0.72f),
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
         }

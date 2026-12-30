@@ -22,6 +22,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:theme="@style/Theme.Orbis"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -40,6 +42,12 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- 影库后台播放 / 画中画媒体通知服务 -->
+        <service
+            android:name=".playback.VideoPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- 崩溃日志页：独立进程，主进程崩溃退出后仍能显示堆栈 -->
         <activity

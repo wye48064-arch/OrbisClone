@@ -74,6 +74,8 @@ import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.audio.LyricLine
 import com.wye.orbis.data.audio.MusicTrack
 import com.wye.orbis.data.audio.ParsedLyrics
+import com.wye.orbis.ui.components.GlassMenuEntry
+import com.wye.orbis.ui.components.GlassPopupMenu
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
@@ -482,20 +484,14 @@ private fun PlayerMainContent(
                     tint = LabelPrimary,
                     iconSize = 20.dp,
                 )
-                DropdownMenu(
+                GlassPopupMenu(
                     expanded = moreOpen,
                     onDismissRequest = { onMoreOpenChange(false) },
-                    containerColor = SurfaceElevated,
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("歌词", color = LabelPrimary, fontSize = 15.sp) },
-                        onClick = { onMoreOpenChange(false); onOpenLyrics() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("播放队列", color = LabelPrimary, fontSize = 15.sp) },
-                        onClick = { onMoreOpenChange(false); onOpenQueue() },
-                    )
-                }
+                    entries = listOf(
+                        GlassMenuEntry("歌词") { onMoreOpenChange(false); onOpenLyrics() },
+                        GlassMenuEntry("播放队列") { onMoreOpenChange(false); onOpenQueue() },
+                    ),
+                )
             }
         }
 
