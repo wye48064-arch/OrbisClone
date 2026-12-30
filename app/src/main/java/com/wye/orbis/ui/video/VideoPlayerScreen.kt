@@ -94,6 +94,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -1385,7 +1386,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     .padding(start = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                VideoGlassIconButton(
+                PlayerStaticGlassIconButton(
                     systemName = "lock.fill",
                     contentDescription = "已锁定，点击解锁",
                     tint = SystemBlue,
@@ -1438,7 +1439,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "chevron.backward",
                             contentDescription = "返回",
                             onClick = {
@@ -1516,7 +1517,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     ) {
                         // 音轨/字幕入口：只有一条音轨且无字幕时不显示不占位
                         if (state.audioTracks.size > 1 || state.subtitleTracks.isNotEmpty()) {
-                            VideoGlassIconButton(
+                            PlayerStaticGlassIconButton(
                                 systemName = "captions.bubble",
                                 contentDescription = "音轨与字幕",
                                 tint = if (state.subtitleEnabled) SystemBlue else Color.White,
@@ -1528,7 +1529,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         }
                         // 睡眠定时
                         Box {
-                            VideoGlassIconButton(
+                            PlayerStaticGlassIconButton(
                                 systemName = "timer",
                                 contentDescription = "睡眠定时",
                                 tint = if (state.sleepTimerLabel != null) SystemBlue else Color.White,
@@ -1563,7 +1564,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             )
                         }
                         // 截图
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "camera",
                             contentDescription = "截图",
                             onClick = {
@@ -1572,7 +1573,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             },
                         )
                         // 播放信息
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "info.circle",
                             contentDescription = "播放信息",
                             onClick = {
@@ -1581,7 +1582,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             },
                         )
                         // 画中画
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "pip.enter",
                             contentDescription = "画中画",
                             onClick = {
@@ -1637,7 +1638,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         .align(Alignment.CenterStart)
                         .padding(start = 12.dp),
                 ) {
-                    VideoGlassIconButton(
+                    PlayerStaticGlassIconButton(
                         systemName = "lock.open.fill",
                         contentDescription = "锁定屏幕",
                         onClick = {
@@ -1700,7 +1701,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     ) {
                         val hasPrev = vm.hasPrevEpisode()
                         val hasNext = vm.hasNextEpisode()
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "backward.end.fill",
                             contentDescription = "上一集",
                             tint = Color.White.copy(alpha = if (hasPrev) 1f else 0.35f),
@@ -1732,7 +1733,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             )
                         }
                         Spacer(Modifier.width(14.dp))
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "forward.end.fill",
                             contentDescription = "下一集",
                             tint = Color.White.copy(alpha = if (hasNext) 1f else 0.35f),
@@ -1762,7 +1763,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         )
                         Spacer(Modifier.width(8.dp))
                         // 画面比例按钮：适应 / 裁切铺满 / 拉伸
-                        VideoGlassIconButton(
+                        PlayerStaticGlassIconButton(
                             systemName = "aspectratio",
                             contentDescription = "画面比例",
                             onClick = {
@@ -2038,6 +2039,75 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
 private fun speedLabel(speed: Float): String {
     val raw = String.format(Locale.US, "%.2f", speed)
     return raw.trimEnd('0').trimEnd('.') + "x"
+}
+
+/**
+ * 播放页专用静态玻璃圆钮：半透明底 + 渐变高光 + 描边，保留液态玻璃观感，
+ * 但不走 GlasmioIconButton 的 JNI/backdrop 采样，避免采样到 PlayerView/SurfaceView 时原生崩溃。
+ */
+@Composable
+private fun PlayerStaticGlassIconButton(
+    systemName: String,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    visualSize: Dp = 40.dp,
+    iconSize: Dp = 17.dp,
+    touchSize: Dp = 44.dp,
+) {
+    val touchInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(touchSize.coerceAtLeast(visualSize))
+            .clickable(
+                interactionSource = touchInteraction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(visualSize)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.22f))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.26f),
+                            Color.White.copy(alpha = 0.06f),
+                        ),
+                    ),
+                )
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.18f),
+                            Color.Transparent,
+                        ),
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.44f),
+                            Color.White.copy(alpha = 0.14f),
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            SfIcon(
+                systemName = systemName,
+                contentDescription = contentDescription,
+                tint = tint,
+                size = iconSize,
+            )
+        }
+    }
 }
 
 @Composable
