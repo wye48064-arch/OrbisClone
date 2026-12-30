@@ -173,8 +173,50 @@ data class WatchProgress(
     val sourceId: String? = null,
     val vodId: String? = null,
     val episodeUrl: String? = null,
+    /** 影片年份，用于没有 TMDB 匹配时按「片名 + 年份」生成统一身份（可空以兼容旧 JSON） */
+    val year: String? = null,
+    /**
+     * 统一影片身份：能匹配到 TMDB 时为 "movie:123" / "tv:123"；
+     * 匹配不到 TMDB 时为 "title:tv:归一化片名:年份"。旧记录为空时回退旧 key。
+     * 可空是为了兼容旧版 DataStore JSON（Gson 不会给缺失字段填 Kotlin 默认值）。
+     */
+    val identityKey: String? = null,
 ) {
-    val key: String get() = "$mediaType:$tmdbId"
+    /** 统一记录 key：旧记录兼容 "mediaType:tmdbId" */
+    val key: String get() = identityKey?.takeIf { it.isNotBlank() } ?: "$mediaType:$tmdbId"
+}
+
+/** 某部片记住的当前播放源（用户手动选源或自动找源选中后写入） */
+data class VideoSourcePreference(
+    val sourceId: String = "",
+    val vodId: String = "",
+    val sourceName: String = "",
+)
+
+/** TMDB 身份 key（与旧版 TMDB 记录 key 完全一致，保证历史记录可直接延续） */
+fun tmdbIdentityKey(mediaType: MediaType, tmdbId: Int): String = "${mediaType.key}:$tmdbId"
+
+/** 未匹配到 TMDB 时的统一身份 key：规范化片名 + 年份（避免同名翻拍混在一起） */
+fun titleIdentityKey(mediaType: MediaType, title: String, year: String?): String =
+    "title:${mediaType.key}:${normalizeVideoTitle(title)}:${year.orEmpty().trim().take(4)}"
+
+/** 同片判定：统一身份相同，或旧记录没有统一身份时按同类型 + 规范化片名匹配 */
+fun WatchProgress.matchesFilm(
+    mediaTypeKey: String,
+    identityKey: String,
+    title: String,
+    year: String? = null,
+): Boolean {
+    val targetKey = identityKey.takeIf { it.isNotBlank() }
+    if (targetKey != null && key == targetKey) return true
+    // 第三方 CMS 解析出来的条目类型固定是 tv，可能与 TMDB 的 movie 不一致；
+    // 旧记录也没有统一身份，因此同片判定按规范化片名兜底（年份都明确且不一致时不强行合并）。
+    val a = normalizeVideoTitle(this.title)
+    val b = normalizeVideoTitle(title)
+    val ownYear = this.year.orEmpty().trim().take(4)
+    val yy = year.orEmpty().trim().take(4)
+    if (ownYear.isNotBlank() && yy.isNotBlank() && ownYear != yy) return false
+    return a.isNotEmpty() && a == b
 }
 
 /** 收藏条目（DataStore JSON 持久化） */
@@ -208,7 +250,17 @@ data class PlaybackRequest(
     val vodId: String = "",
     /** 苹果 CMS 多线路；播放页换线路时用，TMDB 为空 */
     val playLines: List<VideoPlayLine> = emptyList(),
-)
+    /** 片名年份（自动找源搜索用） */
+    val year: String = "",
+    /** 统一影片身份 key（继续观看合并 / 记住当前源用）；空时回退 mediaType:tmdbId */
+    val identityKey: String = "",
+    val sourceName: String = "",
+    /** 自动找源得到的候选源（失败/卡顿自动切下一个，最多尝试 3 个） */
+    val fallbackSources: List<VideoSourceSearchRow> = emptyList(),
+) {
+    val effectiveIdentityKey: String
+        get() = identityKey.takeIf { it.isNotBlank() } ?: "${mediaType.key}:$tmdbId"
+}
 
 /** 苹果 CMS vodId 字符串 -> 稳定正整数 id（复用于现有 TMDB Int 路由与进度/收藏 key） */
 fun cmsSyntheticId(sourceId: String, vodId: String): Int {

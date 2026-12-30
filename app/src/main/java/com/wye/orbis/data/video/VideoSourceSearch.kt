@@ -1,14 +1,20 @@
 package com.wye.orbis.data.video
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-/** TMDB 详情页「资源来源」里的一行：一个已导入源搜到的最佳匹配 */
+/** TMDB 详情页「资源来源」/播放页「换源」里的一行：一个已导入源搜到的最佳匹配 */
 data class VideoSourceSearchRow(
     val sourceId: String,
     val sourceName: String,
     val brief: VideoBrief,
     val matchScore: Int,
+    /** 搜索耗时（毫秒），自动找源时作为响应速度排序依据 */
+    val latencyMs: Long = 0L,
 )
 
 /** 把片名归一化后比较：忽略大小写、空格、标点与符号（中英文冒号 / 括号 / 间隔号等） */
@@ -44,8 +50,125 @@ fun videoSourceMatchScore(queryTitle: String, queryYear: String, brief: VideoBri
     return score
 }
 
+/** 清晰度优先级：0 = HD/正片/高清优先，1 = 普通，2 = TC/抢先/枪版靠后 */
+fun videoSourceClarityRank(remarks: String): Int {
+    val r = remarks.trim().lowercase(Locale.ROOT)
+    if (r.isEmpty()) return 1
+    if (Regex("(^|[^a-z])(tc|ts|cam|hdcam|抢先|枪版|枪清晰|预告|花絮)([^a-z]|$)").containsMatchIn(r)) return 2
+    if (Regex("(hd|bd|正片|高清|超清|蓝光|原画|1080|720|4k)").containsMatchIn(r)) return 0
+    return 1
+}
+
+/** 资源候选排序：清晰度高优先，其次响应快，再按匹配分高；满足「最清晰 + 最快」 */
+fun sortVideoSourceRows(rows: List<VideoSourceSearchRow>): List<VideoSourceSearchRow> =
+    rows.sortedWith(
+        compareBy<VideoSourceSearchRow> { videoSourceClarityRank(it.brief.remarks) }
+            .thenBy { it.latencyMs.coerceAtLeast(0L) }
+            .thenByDescending { it.matchScore },
+    )
+
+/** 在单个第三方源里搜片名：先完整片名，没命中再尝试去掉副标题/标点后的简化片名 */
+suspend fun searchBestInVideoSource(
+    repository: VideoCmsRepository,
+    source: VideoSource,
+    title: String,
+    year: String,
+): VideoBrief? {
+    val queries = LinkedHashSet<String>()
+    val trimmed = title.trim()
+    if (trimmed.isNotEmpty()) queries.add(trimmed)
+    val simplified = title.replace(Regex("[\\s:：·\\-—–_/\\\\|（(\\[【].*$"), "").trim()
+    if (simplified.isNotEmpty() && simplified != trimmed) queries.add(simplified)
+    var best: VideoBrief? = null
+    var bestScore = Int.MIN_VALUE
+    for (query in queries) {
+        val items = repository.search(source, keyword = query, page = 1).items
+        var found = false
+        items.forEach { brief ->
+            val score = videoSourceMatchScore(title, year, brief)
+            if (score >= 0 && score > bestScore) {
+                bestScore = score
+                best = brief
+                found = true
+            }
+        }
+        if (found) break
+    }
+    return best
+}
+
+/** 单个源搜索（带 10 分钟缓存 + 5.2 秒超时 + 耗时统计），找不到/超时返回 null */
+suspend fun searchVideoSourceRow(
+    repository: VideoCmsRepository,
+    source: VideoSource,
+    title: String,
+    year: String,
+): VideoSourceSearchRow? {
+    val cacheKey = VideoSourceSearchCache.key(title, year, source)
+    val cached = VideoSourceSearchCache.get(cacheKey)
+    if (cached != null) {
+        val brief = cached.second ?: return null
+        return VideoSourceSearchRow(
+            sourceId = source.id,
+            sourceName = source.name,
+            brief = brief,
+            matchScore = videoSourceMatchScore(title, year, brief),
+            latencyMs = 0L,
+        )
+    }
+    val startedAt = System.currentTimeMillis()
+    var result: VideoBrief? = null
+    val completed = withTimeoutOrNull(5_200L) {
+        try {
+            result = searchBestInVideoSource(repository, source, title, year)
+            true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            false
+        }
+    }
+    if (completed == true) {
+        VideoSourceSearchCache.put(cacheKey, result)
+    } else if (completed == null) {
+        return null
+    }
+    val brief = result ?: return null
+    return VideoSourceSearchRow(
+        sourceId = source.id,
+        sourceName = source.name,
+        brief = brief,
+        matchScore = videoSourceMatchScore(title, year, brief),
+        latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L),
+    )
+}
+
 /**
- * TMDB 详情页「资源来源」的内存缓存：同一部片重复进入详情时不再重复请求全部源；
+ * 在所有已导入源中并发搜索：每搜到一个立即回调 onRow（先到先显示），
+ * 全部结束后返回按清晰度 + 响应速度排序的完整列表。
+ */
+suspend fun searchAllVideoSources(
+    repository: VideoCmsRepository,
+    imported: List<VideoSource>,
+    title: String,
+    year: String,
+    onRow: ((VideoSourceSearchRow) -> Unit)? = null,
+): List<VideoSourceSearchRow> = coroutineScope {
+    val found = java.util.Collections.synchronizedList(mutableListOf<VideoSourceSearchRow>())
+    imported.forEach { source ->
+        launch {
+            val row = searchVideoSourceRow(repository, source, title, year)
+            if (row != null) {
+                found.add(row)
+                onRow?.invoke(row)
+            }
+        }
+    }
+    found.toList()
+}
+
+/**
+ * TMDB / 资源来源搜索的内存缓存：同一部片重复进入详情时不再重复请求全部源；
  * 按「归一化片名 + 年份 + 源 id + 源接口」做 key，10 分钟内有效；无结果也会缓存，避免反复空搜。
  */
 object VideoSourceSearchCache {

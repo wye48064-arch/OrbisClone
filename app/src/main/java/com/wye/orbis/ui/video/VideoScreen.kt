@@ -1328,6 +1328,8 @@ internal fun watchProgressPlaybackRequest(progress: WatchProgress): PlaybackRequ
         episodeIndex = 0,
         sourceId = progress.sourceId.orEmpty().ifBlank { VideoSourceIds.TMDB },
         vodId = progress.vodId.orEmpty(),
+        year = progress.year.orEmpty(),
+        identityKey = progress.identityKey.orEmpty().ifBlank { progress.key },
     )
 }
 

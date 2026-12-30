@@ -91,13 +91,19 @@ import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.data.video.VideoMetadata
 import com.wye.orbis.data.video.VideoMetadataEnricher
 import com.wye.orbis.data.video.VideoSourceIds
+import com.wye.orbis.data.video.VideoSourcePreference
 import com.wye.orbis.data.video.VideoSourceSearchCache
 import com.wye.orbis.data.video.VideoSourceSearchRow
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.episodeWatchedKey
 import com.wye.orbis.data.video.imageUrl
+import com.wye.orbis.data.video.matchesFilm
 import com.wye.orbis.data.video.movieWatchedKey
+import com.wye.orbis.data.video.searchAllVideoSources
 import com.wye.orbis.data.video.showWatchedKey
+import com.wye.orbis.data.video.sortVideoSourceRows
+import com.wye.orbis.data.video.titleIdentityKey
+import com.wye.orbis.data.video.tmdbIdentityKey
 import com.wye.orbis.data.video.videoSourceMatchScore
 import com.wye.orbis.ui.components.GlassMenuEntry
 import com.wye.orbis.ui.components.GlassPopupMenu
@@ -148,6 +154,21 @@ data class VideoDetailUiState(
     val progress: WatchProgress? = null,
     val mediaInfo: MediaInfoCards? = null,
     val metadata: VideoMetadata? = null,
+    /** 当前选中的播放源（TMDB 或某个已导入源）/ vodId */
+    val selectedSourceId: String = VideoSourceIds.TMDB,
+    val selectedSourceName: String = VideoSourceIds.TMDB_NAME,
+    val selectedVodId: String = "",
+    /** 统一影片身份：能匹配 TMDB 时为 mediaType:tmdbId，否则 title:mediaType:规范化片名:年份 */
+    val canonicalTmdbId: Int = 0,
+    val canonicalIdentityKey: String = "",
+    val canonicalYear: String = "",
+    val hasTmdbIdentity: Boolean = false,
+    /** 资源来源切源请求进行中 */
+    val sourceSwitching: Boolean = false,
+    /** TMDB 点播放自动找源进行中（显示「正在寻找最佳资源…」） */
+    val autoSourceSearching: Boolean = false,
+    /** 自动找源失败/无结果提示 */
+    val autoSourceMessage: String? = null,
     /** TMDB 详情页「资源来源」：已导入第三方源数量 / 搜索进度 / 搜到一个先显示一个的结果 */
     val importedSourcesCount: Int = 0,
     val sourceSearchRows: List<VideoSourceSearchRow> = emptyList(),
@@ -162,14 +183,18 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
     private val tmdbId: Int = savedStateHandle.get<Int>("tmdbId")
         ?: savedStateHandle.get<String>("tmdbId")?.toIntOrNull()
         ?: 0
-    private val sourceId: String = savedStateHandle.get<String>("sourceId")?.takeIf { it.isNotBlank() }
+    private val initialSourceId: String = savedStateHandle.get<String>("sourceId")?.takeIf { it.isNotBlank() }
         ?: VideoSourceIds.TMDB
-    private val vodId: String = savedStateHandle.get<String>("vodId").orEmpty()
+    private val initialVodId: String = savedStateHandle.get<String>("vodId").orEmpty()
+    private val isTmdbRoute: Boolean get() = initialSourceId == VideoSourceIds.TMDB
 
     private val _uiState = MutableStateFlow(VideoDetailUiState())
     val uiState: StateFlow<VideoDetailUiState> = _uiState.asStateFlow()
     private var sourceSearchJob: Job? = null
     private var sourceSearchSignature: String? = null
+    private var sourceSwitchJob: Job? = null
+    private var autoPlayJob: Job? = null
+    private var preferredAppliedIdentity: String? = null
 
     init {
         viewModelScope.launch {
@@ -177,7 +202,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 val imported = src.imported
                 _uiState.update { it.copy(importedSourcesCount = imported.size) }
                 val d = _uiState.value.detail
-                if (sourceId == VideoSourceIds.TMDB && d != null) {
+                if (d != null) {
                     startSourceSearch(d, imported)
                 }
             }
@@ -208,22 +233,33 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
         }
         viewModelScope.launch {
             container.videoLibraryStore.progressList.collect { list ->
-                val p = list.firstOrNull { it.mediaType == mediaType.key && it.tmdbId == tmdbId }
-                _uiState.update { it.copy(progress = p) }
+                _uiState.update { st ->
+                    val d = st.detail
+                    val p = list.firstOrNull {
+                        it.matchesFilm(
+                            mediaTypeKey = d?.mediaType?.key ?: mediaType.key,
+                            identityKey = st.canonicalIdentityKey,
+                            title = d?.title.orEmpty(),
+                            year = st.canonicalYear.ifBlank { d?.year },
+                        )
+                    }
+                    st.copy(progress = p)
+                }
             }
         }
         load()
     }
 
     fun load() {
+        preferredAppliedIdentity = null
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
-            val detail = if (sourceId != VideoSourceIds.TMDB && vodId.isNotBlank()) {
-                val source = container.videoSourceStore.snapshot().find(sourceId)
+            val detail = if (initialSourceId != VideoSourceIds.TMDB && initialVodId.isNotBlank()) {
+                val source = container.videoSourceStore.snapshot().find(initialSourceId)
                 if (source == null) {
                     null
                 } else {
-                    runCatching { container.videoCmsRepository.fetchDetail(source, vodId) }.getOrNull()
+                    runCatching { container.videoCmsRepository.fetchDetail(source, initialVodId) }.getOrNull()
                 }
             } else {
                 runCatching { repository.fetchDetail(mediaType, tmdbId) }.getOrNull()
@@ -232,9 +268,16 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 _uiState.update { it.copy(loading = false, error = "无法加载详情，请检查片源或网络后重试") }
                 return@launch
             }
+            val initialKey = if (isTmdbRoute) {
+                tmdbIdentityKey(mediaType, tmdbId)
+            } else {
+                titleIdentityKey(detail.mediaType, detail.title, detail.year)
+            }
+            val initialTmdbId = if (isTmdbRoute) tmdbId else 0
             val progress = runCatching {
-                container.videoLibraryStore.progressList.first()
-                    .firstOrNull { it.mediaType == mediaType.key && it.tmdbId == tmdbId }
+                container.videoLibraryStore.progressList.first().firstOrNull {
+                    it.matchesFilm(detail.mediaType.key, initialKey, detail.title, detail.year)
+                }
             }.getOrNull()
             val seasons = detail.seasons.filter { it.seasonNumber >= 1 }.ifEmpty { detail.seasons }
             val progressSeason = progress?.seasonNumber
@@ -251,16 +294,22 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                     selectedEpisode = initialEpisode,
                     progress = progress,
                     error = null,
+                    selectedSourceId = if (detail.isCms) detail.sourceId else VideoSourceIds.TMDB,
+                    selectedSourceName = if (detail.isCms) detail.sourceName else VideoSourceIds.TMDB_NAME,
+                    selectedVodId = detail.vodId,
+                    canonicalTmdbId = initialTmdbId,
+                    canonicalIdentityKey = initialKey,
+                    canonicalYear = detail.year,
+                    hasTmdbIdentity = isTmdbRoute,
                 )
             }
             if (mediaType == MediaType.Tv && initialSeason != null) loadSeason(initialSeason)
-            if (!detail.isCms) {
-                val imported = container.videoSourceStore.snapshot().imported
-                _uiState.update { it.copy(importedSourcesCount = imported.size) }
-                startSourceSearch(detail, imported)
-            }
+            val imported = container.videoSourceStore.snapshot().imported
+            _uiState.update { it.copy(importedSourcesCount = imported.size) }
+            startSourceSearch(detail, imported)
+            maybeApplyPreferredSource(initialKey)
             if (detail.isCms) {
-                // 先展示片源数据，再后台补 TMDB 横版背景 / 剧照 / 演员头像 / 简介空缺；不覆盖线路与集数
+                // 先展示片源数据，再后台补 TMDB 横版背景 / 剧照 / 演员头像 / 简介空缺，同时把 TMDB id 作为统一身份
                 viewModelScope.launch {
                     val meta = container.videoMetadataEnricher.enrich(
                         title = detail.title,
@@ -268,32 +317,95 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                         posterUrl = detail.posterPath,
                         mediaTypeHint = detail.mediaType,
                     )
+                    val curBefore = _uiState.value
+                    val matchedId = meta.tmdbId?.takeIf { it > 0 }
+                    val metaType = MediaType.from(meta.tmdbMediaType) ?: detail.mediaType
+                    val canonicalKey = if (matchedId != null) {
+                        tmdbIdentityKey(metaType, matchedId)
+                    } else {
+                        titleIdentityKey(detail.mediaType, meta.title ?: detail.title, meta.year ?: detail.year)
+                    }
+                    val canonicalYear = meta.year?.takeIf { it.isNotBlank() } ?: detail.year
+                    val matchedProgress = runCatching {
+                        container.videoLibraryStore.progressList.first().firstOrNull {
+                            it.matchesFilm(detail.mediaType.key, canonicalKey, detail.title, canonicalYear)
+                        }
+                    }.getOrNull()
                     _uiState.update { st ->
                         val cur = st.detail
-                        if (cur == null || cur.vodId != detail.vodId || cur.sourceId != detail.sourceId) {
+                        if (cur == null || cur.vodId != detail.vodId) {
                             st
                         } else {
-                            st.copy(metadata = meta, detail = VideoMetadataEnricher.applyToDetail(cur, meta))
+                            st.copy(
+                                metadata = meta,
+                                detail = VideoMetadataEnricher.applyToDetail(cur, meta),
+                                canonicalTmdbId = matchedId ?: st.canonicalTmdbId,
+                                canonicalIdentityKey = if (matchedId != null) canonicalKey else st.canonicalIdentityKey,
+                                canonicalYear = canonicalYear,
+                                hasTmdbIdentity = matchedId != null || st.hasTmdbIdentity,
+                                progress = matchedProgress ?: st.progress,
+                            )
                         }
+                    }
+                    if (matchedId != null && curBefore.canonicalIdentityKey != canonicalKey) {
+                        maybeApplyPreferredSource(canonicalKey)
                     }
                 }
             }
         }
     }
 
+    /** 如果这部片之前记住过播放源（自动找源或手动换源），进详情后直接切到该源 */
+    private fun maybeApplyPreferredSource(identityKey: String) {
+        val key = identityKey.takeIf { it.isNotBlank() } ?: return
+        if (preferredAppliedIdentity == key) return
+        preferredAppliedIdentity = key
+        viewModelScope.launch {
+            val pref = runCatching { container.videoLibraryStore.sourcePrefs.first()[key] }.getOrNull() ?: return@launch
+            if (pref.sourceId.isBlank() || pref.sourceId == VideoSourceIds.TMDB || pref.vodId.isBlank()) return@launch
+            val st = _uiState.value
+            if (st.selectedSourceId == pref.sourceId && st.selectedVodId == pref.vodId) return@launch
+            switchToSourceInternal(pref.sourceId, pref.vodId, pref.sourceName, savePreference = false)
+        }
+    }
+
     /**
-     * TMDB 详情页「资源来源」：在所有已导入第三方源里并发搜索片名（+年份），单源 5 秒超时跳过；
-     * 每搜到一个立即更新列表（先显示先到的），结果按匹配分排序并写入内存缓存，重复进详情不重复请求。
+     * 「资源来源」：在所有已导入第三方源里并发搜索片名（+年份），单源 5 秒超时跳过；
+     * 每搜到一个立即更新列表（先显示先到的），结果按匹配分排序并写入内存缓存；
+     * 当前片源自己的那一行始终保留（第三方详情页也能看到并切换到其他源）。
      */
     private fun startSourceSearch(detail: VideoDetail, imported: List<VideoSource>) {
-        val signature = imported.joinToString("|") { "${it.id}:${it.api}" }
+        val signature = imported.joinToString("|") { "${it.id}:${it.api}" } +
+            "|${detail.title}|${detail.year}|${detail.sourceId}|${detail.vodId}"
         if (signature == sourceSearchSignature) return
         sourceSearchSignature = signature
         sourceSearchJob?.cancel()
+        val currentRow = if (detail.isCms) {
+            VideoSourceSearchRow(
+                sourceId = detail.sourceId,
+                sourceName = detail.sourceName,
+                brief = VideoBrief(
+                    mediaType = detail.mediaType,
+                    tmdbId = detail.tmdbId,
+                    title = detail.title,
+                    posterPath = detail.posterPath,
+                    backdropPath = detail.backdropPath,
+                    year = detail.year,
+                    score = detail.score,
+                    overview = detail.overview,
+                    sourceId = detail.sourceId,
+                    sourceName = detail.sourceName,
+                    vodId = detail.vodId,
+                ),
+                matchScore = 120,
+            )
+        } else {
+            null
+        }
         _uiState.update {
             it.copy(
                 importedSourcesCount = imported.size,
-                sourceSearchRows = emptyList(),
+                sourceSearchRows = listOfNotNull(currentRow),
                 sourceSearchLoading = imported.isNotEmpty(),
                 sourceSearchFinished = imported.isEmpty(),
             )
@@ -302,78 +414,242 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
         val title = detail.title
         val year = detail.year
         sourceSearchJob = viewModelScope.launch {
-            coroutineScope {
-                imported.forEach { source ->
-                    launch {
-                        val cacheKey = VideoSourceSearchCache.key(title, year, source)
-                        val cached = VideoSourceSearchCache.get(cacheKey)
-                        val result: VideoBrief? = if (cached != null) {
-                            cached.second
-                        } else {
-                            val outcome = withTimeoutOrNull(5_200L) {
-                                try {
-                                    SourceSearchOutcome(searchBestInSource(source, title, year), cacheable = true)
-                                } catch (c: CancellationException) {
-                                    throw c
-                                } catch (t: Throwable) {
-                                    SourceSearchOutcome(null, cacheable = false)
-                                }
-                            }
-                            if (outcome != null) {
-                                if (outcome.cacheable) VideoSourceSearchCache.put(cacheKey, outcome.result)
-                                outcome.result
-                            } else {
-                                null
-                            }
-                        }
-                        if (result != null) {
-                            val score = videoSourceMatchScore(title, year, result)
-                            val row = VideoSourceSearchRow(
-                                sourceId = source.id,
-                                sourceName = source.name,
-                                brief = result,
-                                matchScore = score,
-                            )
-                            _uiState.update { st ->
-                                val rows = (st.sourceSearchRows.filterNot { it.sourceId == source.id } + row)
-                                    .sortedWith(
-                                        compareByDescending<VideoSourceSearchRow> { it.matchScore }
-                                            .thenBy { it.sourceName },
-                                    )
-                                st.copy(sourceSearchRows = rows)
-                            }
-                        }
-                    }
+            val rows = searchAllVideoSources(container.videoCmsRepository, imported, title, year) { row ->
+                _uiState.update { st ->
+                    val list = (st.sourceSearchRows.filterNot {
+                        it.sourceId == row.sourceId && it.brief.vodId == row.brief.vodId
+                    } + row).sortedWith(
+                        compareByDescending<VideoSourceSearchRow> { it.matchScore }
+                            .thenBy { it.sourceName },
+                    )
+                    st.copy(sourceSearchRows = list)
                 }
             }
-            _uiState.update { it.copy(sourceSearchLoading = false, sourceSearchFinished = true) }
+            _uiState.update { st ->
+                val merged = (st.sourceSearchRows + rows).distinctBy { it.sourceId to it.brief.vodId }
+                    .sortedWith(compareByDescending<VideoSourceSearchRow> { it.matchScore }.thenBy { it.sourceName })
+                st.copy(sourceSearchRows = merged, sourceSearchLoading = false, sourceSearchFinished = true)
+            }
         }
     }
 
-    /** 在单个第三方源里搜片名：先完整片名，没命中再尝试去掉副标题/标点后的简化片名 */
-    private suspend fun searchBestInSource(source: VideoSource, title: String, year: String): VideoBrief? {
-        val repo = container.videoCmsRepository
-        val queries = LinkedHashSet<String>()
-        val trimmed = title.trim()
-        if (trimmed.isNotEmpty()) queries.add(trimmed)
-        val simplified = title.replace(Regex("[\\s:：·\\-—–_/\\\\|（(\\[【].*$"), "").trim()
-        if (simplified.isNotEmpty() && simplified != trimmed) queries.add(simplified)
-        var best: VideoBrief? = null
-        var bestScore = Int.MIN_VALUE
-        for (query in queries) {
-            val items = repo.search(source, keyword = query, page = 1).items
-            var found = false
-            items.forEach { brief ->
-                val score = videoSourceMatchScore(title, year, brief)
-                if (score > bestScore) {
-                    bestScore = score
-                    best = brief
-                    found = true
+    /** 原地切换到某个资源来源：不新开详情页，保留 TMDB 展示元数据并把选集/线路换成该源数据 */
+    fun selectSourceRow(row: VideoSourceSearchRow) {
+        val s = _uiState.value
+        if (s.sourceSwitching) return
+        if (s.selectedSourceId == row.sourceId && s.selectedVodId == row.brief.vodId) return
+        sourceSwitchJob?.cancel()
+        sourceSwitchJob = viewModelScope.launch {
+            _uiState.update { it.copy(sourceSwitching = true) }
+            val ok = switchToSourceInternal(
+                sourceId = row.sourceId,
+                vodId = row.brief.vodId,
+                sourceName = row.sourceName,
+                savePreference = true,
+            )
+            if (!ok) {
+                _uiState.update { it.copy(sourceSwitching = false, autoSourceMessage = "该资源暂时无法加载，请换一个来源试试") }
+            }
+        }
+    }
+
+    private suspend fun switchToSourceInternal(
+        sourceId: String,
+        vodId: String,
+        sourceName: String,
+        savePreference: Boolean,
+    ): Boolean {
+        val source = container.videoSourceStore.snapshot().find(sourceId) ?: return false
+        val cms = runCatching { container.videoCmsRepository.fetchDetail(source, vodId) }.getOrNull() ?: return false
+        val cur = _uiState.value.detail ?: return false
+        val merged = mergeDetailWithSource(cur, cms)
+        val seasons = merged.seasons.filter { it.seasonNumber >= 1 }.ifEmpty { merged.seasons }
+        val stNow = _uiState.value
+        val progress = runCatching {
+            container.videoLibraryStore.progressList.first().firstOrNull {
+                it.matchesFilm(merged.mediaType.key, stNow.canonicalIdentityKey, merged.title, stNow.canonicalYear.ifBlank { merged.year })
+            }
+        }.getOrNull()
+        val targetSeason = seasons.firstOrNull { it.seasonNumber == progress?.seasonNumber }?.seasonNumber
+            ?: seasons.firstOrNull()?.seasonNumber
+        val lineIndex = ((targetSeason ?: 1) - 1).coerceAtLeast(0)
+        val episodes = buildCmsEpisodes(merged, targetSeason ?: 1, lineIndex)
+        val wantedEp = progress?.takeIf { it.seasonNumber == (targetSeason ?: 1) }?.episodeNumber ?: 1
+        val chosenEp = episodes.firstOrNull { it.episodeNumber == wantedEp }?.episodeNumber
+            ?: episodes.firstOrNull()?.episodeNumber ?: 1
+        _uiState.update {
+            it.copy(
+                detail = merged,
+                selectedSeason = targetSeason,
+                selectedEpisode = chosenEp,
+                episodes = episodes,
+                episodesLoading = false,
+                selectedSourceId = source.id,
+                selectedSourceName = source.name.ifBlank { sourceName },
+                selectedVodId = vodId,
+                sourceSwitching = false,
+                error = null,
+            )
+        }
+        if (savePreference) {
+            val key = _uiState.value.canonicalIdentityKey
+            if (key.isNotBlank()) {
+                runCatching {
+                    container.videoLibraryStore.savePreferredSource(
+                        key,
+                        VideoSourcePreference(
+                            sourceId = source.id,
+                            vodId = vodId,
+                            sourceName = source.name.ifBlank { sourceName },
+                        ),
+                    )
                 }
             }
-            if (found) break
         }
-        return best
+        // 后台补剧照/元数据（不阻塞切源）
+        if (merged.mediaType == MediaType.Tv && targetSeason != null) loadSeason(targetSeason)
+        return true
+    }
+
+    private fun mergeDetailWithSource(current: VideoDetail, cms: VideoDetail): VideoDetail =
+        current.copy(
+            sourceId = cms.sourceId,
+            sourceName = cms.sourceName,
+            vodId = cms.vodId,
+            seasons = cms.seasons,
+            numberOfEpisodes = cms.numberOfEpisodes,
+            playLines = cms.playLines,
+            posterPath = current.posterPath?.takeIf { it.isNotBlank() } ?: cms.posterPath,
+            backdropPath = current.backdropPath?.takeIf { it.isNotBlank() } ?: cms.backdropPath,
+            overview = current.overview.ifBlank { cms.overview },
+            year = current.year.ifBlank { cms.year },
+            genres = current.genres.ifEmpty { cms.genres },
+            cast = current.cast.ifEmpty { cms.cast },
+        )
+
+    private fun buildCmsEpisodes(detail: VideoDetail, seasonNumber: Int, lineIndex: Int = seasonNumber - 1): List<TvEpisode> {
+        val line = detail.playLines.getOrNull(lineIndex.coerceAtLeast(0)) ?: detail.playLines.firstOrNull()
+        val poster = detail.posterPath?.takeIf { it.isNotBlank() }
+        return line?.episodes.orEmpty().mapIndexed { index, ep ->
+            TvEpisode(
+                seasonNumber = seasonNumber,
+                episodeNumber = index + 1,
+                name = ep.title,
+                overview = "",
+                stillPath = poster,
+                runtime = null,
+                airDate = null,
+                score = null,
+                url = ep.url,
+            )
+        }
+    }
+
+    /**
+     * 点播放：已选源直接播；TMDB 未选源时自动在所有已导入源里并发搜索（片名+年份），
+     * 按清晰度 + 响应速度选最佳并原地切源；全程显示「正在寻找最佳资源…」。
+     */
+    private fun fallbackCandidates(): List<VideoSourceSearchRow> =
+        sortVideoSourceRows(_uiState.value.sourceSearchRows.filter { it.matchScore >= 60 })
+
+    fun requestPlay(fromStart: Boolean = false, onReady: (PlaybackRequest) -> Unit) {
+        val s = _uiState.value
+        val detail = s.detail ?: return
+        val hasSelectedSource = s.selectedSourceId != VideoSourceIds.TMDB && detail.playLines.isNotEmpty()
+        if (hasSelectedSource) {
+            buildPlaybackRequest(fromStart)?.copy(fallbackSources = fallbackCandidates())?.let(onReady)
+            return
+        }
+        if (autoPlayJob?.isActive == true) return
+        autoPlayJob = viewModelScope.launch {
+            _uiState.update { it.copy(autoSourceSearching = true, autoSourceMessage = null) }
+            try {
+                val imported = container.videoSourceStore.snapshot().imported
+                if (imported.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            autoSourceSearching = false,
+                            autoSourceMessage = "还没有导入任何片源，请先导入片源后再播放。",
+                        )
+                    }
+                    return@launch
+                }
+                val key = _uiState.value.canonicalIdentityKey
+                val pref = runCatching { container.videoLibraryStore.sourcePrefs.first()[key] }.getOrNull()
+                if (pref != null && pref.sourceId != VideoSourceIds.TMDB && pref.vodId.isNotBlank()) {
+                    if (switchToSourceInternal(pref.sourceId, pref.vodId, pref.sourceName, savePreference = false)) {
+                        val req = buildPlaybackRequest(fromStart)?.copy(fallbackSources = fallbackCandidates())
+                        if (req != null) {
+                            _uiState.update { it.copy(autoSourceSearching = false) }
+                            onReady(req)
+                            return@launch
+                        }
+                    }
+                }
+                val searchDetail = _uiState.value.detail ?: detail
+                val rows = searchAllVideoSources(
+                    container.videoCmsRepository,
+                    imported,
+                    searchDetail.title,
+                    searchDetail.year,
+                ) { row ->
+                    _uiState.update { st ->
+                        val list = (st.sourceSearchRows.filterNot {
+                            it.sourceId == row.sourceId && it.brief.vodId == row.brief.vodId
+                        } + row).sortedWith(compareByDescending<VideoSourceSearchRow> { it.matchScore })
+                        st.copy(sourceSearchRows = list)
+                    }
+                }
+                val ranked = sortVideoSourceRows(rows)
+                var chosen: VideoSourceSearchRow? = null
+                for (row in ranked) {
+                    if (switchToSourceInternal(row.sourceId, row.brief.vodId, row.sourceName, savePreference = false)) {
+                        chosen = row
+                        break
+                    }
+                }
+                if (chosen == null) {
+                    _uiState.update {
+                        it.copy(
+                            autoSourceSearching = false,
+                            autoSourceMessage = "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。",
+                        )
+                    }
+                    return@launch
+                }
+                val chosenKey = _uiState.value.canonicalIdentityKey.ifBlank { key }
+                if (chosenKey.isNotBlank()) {
+                    runCatching {
+                        container.videoLibraryStore.savePreferredSource(
+                            chosenKey,
+                            VideoSourcePreference(chosen.sourceId, chosen.brief.vodId, chosen.sourceName),
+                        )
+                    }
+                }
+                val req = buildPlaybackRequest(fromStart)?.copy(fallbackSources = ranked)
+                _uiState.update { it.copy(autoSourceSearching = false) }
+                if (req != null) {
+                    onReady(req)
+                } else {
+                    _uiState.update {
+                        it.copy(autoSourceMessage = "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。")
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        autoSourceSearching = false,
+                        autoSourceMessage = "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissAutoSourceMessage() {
+        _uiState.update { it.copy(autoSourceMessage = null) }
     }
 
     private fun loadSeason(seasonNumber: Int) {
@@ -527,6 +803,9 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
     fun buildPlaybackRequest(fromStart: Boolean = false): PlaybackRequest? {
         val s = _uiState.value
         val d = s.detail ?: return null
+        val canonicalId = s.canonicalTmdbId.takeIf { it > 0 } ?: d.tmdbId
+        val canonicalKey = s.canonicalIdentityKey.ifBlank { tmdbIdentityKey(mediaType, canonicalId) }
+        val canonicalYear = s.canonicalYear.ifBlank { d.year }
         return if (mediaType == MediaType.Tv) {
             val season = s.selectedSeason ?: 1
             val list = s.episodes
@@ -545,7 +824,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
             val index = episodes.indexOfFirst { it.episodeNumber == targetEp }.let { if (it < 0) 0 else it }
             PlaybackRequest(
                 mediaType = mediaType,
-                tmdbId = tmdbId,
+                tmdbId = canonicalId,
                 title = d.title,
                 posterPath = d.posterPath,
                 backdropPath = d.backdropPath,
@@ -556,9 +835,12 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 sourceId = d.sourceId,
                 vodId = d.vodId,
                 playLines = d.playLines,
+                year = canonicalYear,
+                identityKey = canonicalKey,
+                sourceName = d.sourceName,
             )
         } else {
-            val movieLine = d.playLines.firstOrNull()
+            val movieLine = d.playLines.firstOrNull { it.episodes.isNotEmpty() } ?: d.playLines.firstOrNull()
             val movieUrl = movieLine?.episodes?.firstOrNull()?.url?.takeIf { it.isNotBlank() }
             val ep = TvEpisode(
                 seasonNumber = 0,
@@ -573,7 +855,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
             )
             PlaybackRequest(
                 mediaType = mediaType,
-                tmdbId = tmdbId,
+                tmdbId = canonicalId,
                 title = d.title,
                 posterPath = d.posterPath,
                 backdropPath = d.backdropPath,
@@ -584,6 +866,9 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 sourceId = d.sourceId,
                 vodId = d.vodId,
                 playLines = d.playLines,
+                year = canonicalYear,
+                identityKey = canonicalKey,
+                sourceName = d.sourceName,
             )
         }
     }
@@ -602,9 +887,10 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
             listOf(TvEpisode(season, episodeNumber, "第 $episodeNumber 集", d.overview, null, null, null, null))
         }
         val index = episodes.indexOfFirst { it.episodeNumber == episodeNumber }.let { if (it < 0) 0 else it }
+        val canonicalId = s.canonicalTmdbId.takeIf { it > 0 } ?: d.tmdbId
         return PlaybackRequest(
             mediaType = mediaType,
-            tmdbId = tmdbId,
+            tmdbId = canonicalId,
             title = d.title,
             posterPath = d.posterPath,
             backdropPath = d.backdropPath,
@@ -614,6 +900,9 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
             sourceId = d.sourceId,
             vodId = d.vodId,
             playLines = d.playLines,
+            year = s.canonicalYear.ifBlank { d.year },
+            identityKey = s.canonicalIdentityKey.ifBlank { tmdbIdentityKey(mediaType, canonicalId) },
+            sourceName = d.sourceName,
         )
     }
 }
@@ -638,6 +927,7 @@ fun VideoDetailScreen(
     val vm: VideoDetailViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
     val detail = state.detail
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
@@ -708,8 +998,8 @@ fun VideoDetailScreen(
                                 detail = detail,
                                 seasons = seasons,
                                 selectedSeason = state.selectedSeason,
-                                onPlay = { vm.buildPlaybackRequest()?.let(onPlay) },
-                                onReplay = { vm.buildPlaybackRequest(fromStart = true)?.let(onPlay) },
+                                onPlay = { vm.requestPlay(onReady = onPlay) },
+                                onReplay = { vm.requestPlay(fromStart = true, onReady = onPlay) },
                                 onToggleWatched = vm::toggleWatched,
                                 onToggleFavorite = vm::toggleFavorite,
                             )
@@ -739,17 +1029,22 @@ fun VideoDetailScreen(
                                     onOpenDetail = onOpenDetail,
                                 )
                             }
-                            if (!detail.isCms) {
-                                SourceResourcesSection(
-                                    importedCount = state.importedSourcesCount,
-                                    loading = state.sourceSearchLoading,
-                                    finished = state.sourceSearchFinished,
-                                    rows = state.sourceSearchRows,
-                                    onOpenSource = onOpenDetail,
-                                    onOpenSources = onOpenSources,
-                                )
-                            }
-                            ExternalLinksRow(detail)
+                            SourceResourcesSection(
+                                importedCount = state.importedSourcesCount,
+                                loading = state.sourceSearchLoading,
+                                finished = state.sourceSearchFinished,
+                                rows = state.sourceSearchRows,
+                                selectedSourceId = state.selectedSourceId,
+                                selectedVodId = state.selectedVodId,
+                                switching = state.sourceSwitching,
+                                onSelectSource = vm::selectSourceRow,
+                                onOpenSources = onOpenSources,
+                            )
+                            ExternalLinksRow(
+                                detail = detail,
+                                showTmdb = state.hasTmdbIdentity,
+                                canonicalTmdbId = state.canonicalTmdbId.takeIf { it > 0 } ?: detail.tmdbId,
+                            )
                             state.mediaInfo?.let { MediaInfoSection(it) }
                             Spacer(Modifier.navigationBarsPadding().height(56.dp))
                         }
@@ -808,6 +1103,48 @@ fun VideoDetailScreen(
             }
         },
     )
+
+    state.autoSourceMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = vm::dismissAutoSourceMessage,
+            containerColor = SurfaceElevated,
+            titleContentColor = LabelPrimary,
+            textContentColor = LabelSecondary,
+            title = { Text("暂时无法播放", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text(message, fontSize = 14.sp, lineHeight = 20.sp) },
+            confirmButton = {
+                if (state.importedSourcesCount == 0) {
+                    TextButton(onClick = {
+                        vm.dismissAutoSourceMessage()
+                        onOpenSources()
+                    }) {
+                        Text("导入片源", color = SystemBlue, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    TextButton(onClick = {
+                        vm.dismissAutoSourceMessage()
+                        scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                    }) {
+                        Text("查看资源来源", color = SystemBlue, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            dismissButton = {
+                if (state.importedSourcesCount > 0) {
+                    TextButton(onClick = {
+                        vm.dismissAutoSourceMessage()
+                        onOpenSources()
+                    }) {
+                        Text("导入片源", color = LabelSecondary)
+                    }
+                } else {
+                    TextButton(onClick = vm::dismissAutoSourceMessage) {
+                        Text("取消", color = LabelSecondary)
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -960,14 +1297,29 @@ private fun DetailInfo(
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).align(Alignment.CenterStart).background(SystemBlue.copy(alpha = 0.30f)))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SfIcon(systemName = "play.fill", contentDescription = null, tint = PureBlack, size = 16.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (hasProgress) "继续播放" else "播放",
-                    color = PureBlack,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                if (state.autoSourceSearching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = PureBlack,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "正在寻找最佳资源…",
+                        color = PureBlack,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                } else {
+                    SfIcon(systemName = "play.fill", contentDescription = null, tint = PureBlack, size = 16.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (hasProgress) "继续播放" else "播放",
+                        color = PureBlack,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
         if (hasProgress && progress != null) {
@@ -1479,11 +1831,24 @@ private fun SourceResourcesSection(
     loading: Boolean,
     finished: Boolean,
     rows: List<VideoSourceSearchRow>,
-    onOpenSource: (VideoBrief) -> Unit,
+    selectedSourceId: String,
+    selectedVodId: String,
+    switching: Boolean,
+    onSelectSource: (VideoSourceSearchRow) -> Unit,
     onOpenSources: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
-        SectionHeader(title = "资源来源")
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("资源来源", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (switching) {
+                CircularProgressIndicator(modifier = Modifier.size(13.dp), color = LabelSecondary, strokeWidth = 1.6.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("正在切换资源…", color = LabelSecondary, fontSize = 12.sp)
+            }
+        }
         Spacer(Modifier.height(10.dp))
         when {
             importedCount == 0 -> {
@@ -1522,7 +1887,12 @@ private fun SourceResourcesSection(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     rows.forEach { row ->
-                        SourceResourceRow(row = row, onClick = { onOpenSource(row.brief) })
+                        val selected = row.sourceId == selectedSourceId && row.brief.vodId == selectedVodId
+                        SourceResourceRow(
+                            row = row,
+                            selected = selected,
+                            onClick = { onSelectSource(row) },
+                        )
                     }
                     if (loading) {
                         Row(
@@ -1569,6 +1939,7 @@ private fun SourceResourcesSection(
 @Composable
 private fun SourceResourceRow(
     row: VideoSourceSearchRow,
+    selected: Boolean,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1579,7 +1950,11 @@ private fun SourceResourceRow(
         label = "sourceRowPressScale",
     )
     val background by animateColorAsState(
-        targetValue = if (pressed) SystemBlue.copy(alpha = 0.22f) else SurfaceElevated.copy(alpha = 0.55f),
+        targetValue = when {
+            pressed -> SystemBlue.copy(alpha = 0.22f)
+            selected -> SystemBlue.copy(alpha = 0.16f)
+            else -> SurfaceElevated.copy(alpha = 0.55f)
+        },
         animationSpec = tween(durationMillis = 110),
         label = "sourceRowPressBg",
     )
@@ -1592,6 +1967,11 @@ private fun SourceResourceRow(
             }
             .clip(RoundedCornerShape(14.dp))
             .background(background)
+            .border(
+                width = if (selected) 1.dp else 0.dp,
+                color = if (selected) SystemBlue.copy(alpha = 0.65f) else Color.Transparent,
+                shape = RoundedCornerShape(14.dp),
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1601,14 +1981,30 @@ private fun SourceResourceRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                text = row.sourceName,
-                color = SystemBlue,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = row.sourceName,
+                    color = if (selected) SystemBlue else LabelSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "当前源",
+                        color = SystemBlue,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(SystemBlue.copy(alpha = 0.18f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 text = row.brief.title,
@@ -1634,12 +2030,21 @@ private fun SourceResourceRow(
             }
         }
         Spacer(Modifier.width(10.dp))
-        SfIcon(
-            systemName = "chevron.right",
-            contentDescription = null,
-            tint = LabelSecondary,
-            size = 13.dp,
-        )
+        if (selected) {
+            SfIcon(
+                systemName = "checkmark.circle.fill",
+                contentDescription = "当前选中的源",
+                tint = SystemBlue,
+                size = 18.dp,
+            )
+        } else {
+            SfIcon(
+                systemName = "chevron.right",
+                contentDescription = null,
+                tint = LabelSecondary,
+                size = 13.dp,
+            )
+        }
     }
 }
 
@@ -1676,9 +2081,9 @@ private fun SimilarSection(
 /* ------------------------------ 外链胶囊：豆瓣 / IMDb / TheMovieDb ------------------------------ */
 
 @Composable
-private fun ExternalLinksRow(detail: VideoDetail) {
+private fun ExternalLinksRow(detail: VideoDetail, showTmdb: Boolean, canonicalTmdbId: Int) {
     val context = LocalContext.current
-    val links = remember(detail.tmdbId, detail.title, detail.imdbId, detail.mediaType, detail.isCms) {
+    val links = remember(detail.tmdbId, detail.title, detail.imdbId, detail.mediaType, showTmdb, canonicalTmdbId) {
         buildList {
             if (detail.title.isNotBlank()) {
                 add(
@@ -1690,8 +2095,8 @@ private fun ExternalLinksRow(detail: VideoDetail) {
             if (imdb != null) {
                 add("IMDb" to "https://www.imdb.com/title/$imdb/")
             }
-            if (!detail.isCms && detail.tmdbId > 0) {
-                add("TheMovieDb" to "https://www.themoviedb.org/${detail.mediaType.key}/${detail.tmdbId}")
+            if (showTmdb && canonicalTmdbId > 0) {
+                add("TheMovieDb" to "https://www.themoviedb.org/${detail.mediaType.key}/$canonicalTmdbId")
             }
         }
     }
