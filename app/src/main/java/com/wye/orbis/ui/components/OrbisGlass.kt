@@ -33,9 +33,9 @@ fun PageGlassHost(
  * 后续页面有封面、海报等滚动内容压在玻璃下面时，再改为 sampledContent 传入内容层。
  */
 @Composable
-fun OrbisGlassPage(content: @Composable BoxScope.() -> Unit) {
+fun OrbisGlassPage(background: androidx.compose.ui.graphics.Color = PureBlack, content: @Composable BoxScope.() -> Unit) {
     GlasmioBackdropHost(
-        sampledColor = PureBlack,
+        sampledColor = background,
         modifier = Modifier.fillMaxSize(),
         overlayContent = { content(); LocalPageOverlay.current.invoke(this) },
     )

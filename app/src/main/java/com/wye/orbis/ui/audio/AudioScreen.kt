@@ -1,5 +1,18 @@
 package com.wye.orbis.ui.audio
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wye.orbis.data.audio.*
+import com.wye.orbis.ui.theme.*
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.icons.SfIcon
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,23 +38,22 @@ import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.audio.MusicTrack
 import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
-import com.wye.orbis.ui.components.orbisHairlineGrid
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 
 enum class AudioPage(val label: String, val symbolName: String) {
-    Recommended("推荐", "music.note"),
-    Explore("探索", "magnifyingglass"),
-    Library("音乐库", "waveform"),
+    Recommended("首页", "house"),
+    Explore("发现", "magnifyingglass"),
+    Library("媒体库", "square.stack"),
     ;
 
     fun next(): AudioPage = entries[(ordinal + 1) % entries.size]
 }
 
 /**
- * 音库一级 Tab：内部三页（推荐 / 探索 / 音乐库）独立整页切换，
+ * 音库一级 Tab：内部三页（首页 / 发现 / 媒体库）独立整页切换，
  * 不存在分段控件或抽屉；右上角切换钮可点开菜单选择，长按循环切换，旁边齿轮进入全局设置独立页。
  */
 @Composable
@@ -57,23 +68,31 @@ fun AudioScreen(
     val context = LocalContext.current
     val app = context.applicationContext as OrbisApplication
     val vm: AudioViewModel = viewModel()
-    val playback = remember { app.container.musicPlayback }
-    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AudioPage.Recommended) }
-
-    val playAndOpen: (List<MusicTrack>, Int) -> Unit = { tracks, index ->
-        if (tracks.isNotEmpty()) {
-            playback.playQueue(tracks, index.coerceIn(0, tracks.lastIndex))
-            onOpenPlayer()
+    val pages = rememberSaveableStateHolder()
+    val scope = rememberCoroutineScope()
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            val songs = importAudio(context, uris)
+            app.container.musicLibraryStore.addLocal(songs)
+            if (songs.isNotEmpty()) vm.select(LOCAL_MUSIC)
+            android.widget.Toast.makeText(context, "已添加 ${songs.size} 首，共选择 ${uris.size} 首", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+    val addLocal = { choose.launch(arrayOf("audio/*")) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AudioPage.Recommended) }
 
-    // Android 13+ 媒体通知权限：进入音库时请求一次，拒绝也不影响前台播放
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            runCatching { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    var requested by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val playAndOpen: (List<MusicTrack>, Int) -> Unit = { tracks, index ->
+        if (tracks.isNotEmpty()) {
+            if (!requested && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requested = true
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            app.container.musicPlayback.playQueue(tracks, index.coerceIn(0, tracks.lastIndex))
+            onOpenPlayer()
         }
     }
 
@@ -81,14 +100,13 @@ fun AudioScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(PureBlack)
-                .orbisHairlineGrid(),
+                .background(PureBlack),
         ) {
-            OrbisLargeTitleBar(
-                title = page.label,
-                eyebrow = "02 / AUDIO · ${page.name.uppercase()}",
-                showRule = true,
-            ) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    MusicSourceButton(vm, addLocal, onOpenSources)
+                }
                 AudioPageSwitchButton(
                     current = page,
                     onSelect = { page = it },
@@ -101,9 +119,12 @@ fun AudioScreen(
                     modifier = Modifier.padding(start = 4.dp),
                 )
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Text(page.label, Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp),
+                color = LabelPrimary, fontSize = 32.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            pages.SaveableStateProvider(page.name) {
                 when (page) {
                     AudioPage.Recommended -> RecommendedPage(
+                        addLocal = addLocal,
                         barLink = barLink,
                         vm = vm,
                         onOpenSources = onOpenSources,
@@ -111,6 +132,7 @@ fun AudioScreen(
                         onPlay = playAndOpen,
                     )
                     AudioPage.Explore -> ExplorePage(
+                        onOpenCollection = onOpenCollection,
                         barLink = barLink,
                         vm = vm,
                         onPlay = playAndOpen,
@@ -142,7 +164,7 @@ private fun AudioPageSwitchButton(
         itemCount = AudioPage.entries.size,
         anchor = { open ->
             AudioGlassIconButton(
-                systemName = "arrow.up.arrow.down",
+                systemName = current.symbolName,
                 contentDescription = "切换页面（长按循环）",
                 onClick = open,
                 onLongClick = onLongPress,
@@ -151,7 +173,7 @@ private fun AudioPageSwitchButton(
     ) { backdrop, close ->
         AudioPage.entries.forEach { entry ->
             GlasmioMenuItem(
-                entry.label + if (entry == current) " · 当前" else "",
+                entry.label + if (entry == current) "  ✓" else "",
                 {
                     close()
                     onSelect(entry)
@@ -160,5 +182,55 @@ private fun AudioPageSwitchButton(
                 backdrop = backdrop,
             )
         }
+    }
+}
+
+@Composable
+private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: () -> Unit) {
+    val id by vm.selected.collectAsStateWithLifecycle()
+    val all by vm.sources.collectAsStateWithLifecycle()
+    val options = all.filter { it.enabled }
+    val selected = options.find { it.id == id }
+    val login by vm.account.signedIn.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val provider = remember { lazy { net.openid.appauth.AuthorizationService(context) } }
+    DisposableEffect(Unit) { onDispose { if (provider.isInitialized()) provider.value.dispose() } }
+    LaunchedEffect(login) {
+        while (login != null) {
+            kotlinx.coroutines.delay(30000)
+            vm.account.check(vm.sources.value)
+        }
+    }
+    fun toast(label: String) = android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show()
+    val auth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        vm.account.finish(it.data, provider.value) { ok -> toast(if (ok) "已登录" else "授权未完成") }
+    }
+    var expanded by remember { mutableStateOf(false) }
+    val choices = listOf("" to "全部音源", LOCAL_MUSIC to "本地音乐") + options.map { it.id to it.name }
+    val title = choices.find { it.first == id }?.second ?: "全部音源"
+    GlasmioMenu(expanded = expanded, onExpandedChange = { expanded = it },
+        itemCount = choices.size + 2 + (if (login != null || selected?.oauth != null) 1 else 0),
+        anchor = { open ->
+            GlasmioButton(onClick = open) {
+                Text(title, Modifier.widthIn(max = 130.dp), color = LabelPrimary, fontSize = 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(6.dp))
+                SfIcon("chevron.down", "选择音源", tint = LabelSecondary, size = 11.dp)
+            }
+        }) { backdrop, close ->
+        choices.forEach { (key, name) ->
+            GlasmioMenuItem(name, { close(); vm.select(key) }, systemName = if (id == key) "checkmark" else "music.note", backdrop = backdrop)
+        }
+        if (login != null) {
+            GlasmioMenuItem("退出登录 · " + options.find { it.id == login }?.name.orEmpty(),
+                { close(); vm.account.logout() }, systemName = "person", backdrop = backdrop)
+        } else if (selected?.oauth != null) {
+            GlasmioMenuItem("登录 · " + android.net.Uri.parse(selected.baseUrl).host, {
+                close()
+                runCatching { auth.launch(vm.account.start(selected, provider.value)) }.onFailure { toast("无法打开授权页面") }
+            }, systemName = "person", backdrop = backdrop)
+        }
+        GlasmioMenuItem("添加本地音乐", { close(); addLocal() }, systemName = "plus", backdrop = backdrop)
+        GlasmioMenuItem("管理音源", { close(); manage() }, systemName = "gearshape", backdrop = backdrop)
     }
 }

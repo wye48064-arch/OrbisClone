@@ -87,6 +87,7 @@ data class MusicSourceConfig(
     val enabled: Boolean = true,
     val importedAt: Long = 0L,
     val rawJson: String = "",
+    val oauth: MusicOAuth? = null,
 )
 
 /** 歌词行：支持逐字（syllables 非空）与普通 LRC，译文挂在同时间戳的第二行 */

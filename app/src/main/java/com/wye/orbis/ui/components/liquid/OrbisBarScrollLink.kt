@@ -2,7 +2,6 @@ package com.wye.orbis.ui.components.liquid
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -22,59 +21,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.wye.orbis.ui.theme.PureBlack
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationScrollState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
 
-/**
- * 底栏滚动联动的桥：
- * - 页面把自己的纵向滚动容器（rememberScrollState）注册进来；
- * - OrbisApp 拿这份 scrollState 建 Glasmio 官方的 rememberGlasmioNavigationScrollState
- *   （与 MeiloX 同一套 UIKit 式 scroll-away 逻辑：下滑收缩、上滑/回顶展开、spring 平滑）；
- * - 它的 nestedScrollConnection 只观察、不消费滚动距离，回传给页面挂到滚动容器外层；
- * - 底栏直接使用这份状态的 compactProgress / scrollHintProgress / expand()。
- */
+// 只累计列表实际消耗的纵向距离。切换方向立即重新计数，惯性与横向手势不触发折叠。
 @Stable
-class OrbisBarScrollLink {
-    /** 当前可见页面注册的纵向滚动容器 */
-    var activeScrollState by mutableStateOf<ScrollableState?>(null)
+class OrbisBarScrollLink(private val threshold: Float) : NestedScrollConnection {
+    var compact by mutableStateOf(false)
+        private set
+    private var distance = 0f
 
-    /** OrbisApp 里与 activeScrollState 绑定的 Glasmio 共享状态 */
-    var barState: GlasmioNavigationScrollState? = null
-        internal set
-
-    /** 展开底栏（收缩态点小胶囊、切 Tab 时调用） */
     fun expand() {
-        barState?.expand()
+        compact = false
+        distance = 0f
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (source != NestedScrollSource.UserInput) return Offset.Zero
+        if (compact && (consumed.y > 0f || available.y > 0f)) expand()
+        else if (!compact) {
+            if (consumed.y > 0f) distance = 0f else distance -= consumed.y
+            if (distance >= threshold) compact = true
+        }
+        return Offset.Zero
     }
 }
 
 @Composable
-fun rememberOrbisBarScrollLink(): OrbisBarScrollLink = remember { OrbisBarScrollLink() }
+fun rememberOrbisBarScrollLink(): OrbisBarScrollLink {
+    val threshold = with(LocalDensity.current) { 64.dp.toPx() }
+    return remember(threshold) { OrbisBarScrollLink(threshold) }
+}
 
-/** 页面侧：创建 ScrollState 并注册给底栏联动，离开页面时自动注销 */
 @Composable
 fun rememberOrbisPageScrollState(link: OrbisBarScrollLink): ScrollState {
-    val scrollState = rememberScrollState()
-    DisposableEffect(link, scrollState) {
-        link.activeScrollState = scrollState
-        onDispose {
-            if (link.activeScrollState === scrollState) link.activeScrollState = null
-        }
-    }
-    return scrollState
+    DisposableEffect(link) { link.expand(); onDispose {} }
+    return rememberScrollState()
 }
 
-/** 页面侧：给滚动容器挂上 NestedScrollConnection 监听 + 纵向滚动 */
-fun Modifier.orbisBarScroll(
-    link: OrbisBarScrollLink,
-    scrollState: ScrollState,
-): Modifier {
-    val connection = link.barState?.nestedScrollConnection
-    return if (connection != null) {
-        this.nestedScroll(connection).verticalScroll(scrollState)
-    } else {
-        this.verticalScroll(scrollState)
-    }
-}
+fun Modifier.orbisBarScroll(link: OrbisBarScrollLink, scrollState: ScrollState): Modifier =
+    nestedScroll(link).verticalScroll(scrollState)
 
 /**
  * 四个 Tab 页共用的可滚动页面容器（骨架阶段）：

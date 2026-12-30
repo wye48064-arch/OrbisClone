@@ -60,6 +60,14 @@ class OrbisDeviceTest {
         tap(bounds.centerX(), bounds.centerY())
     }
 
+    private fun assertHeaderRows() {
+        fun bounds(label: String) = Rect().also { requireNotNull(node(label)) { label }.getBoundsInScreen(it) }
+        val title = bounds("横版视频测试")
+        val buttons = listOf("关闭", "投屏", "全屏", "刷新换线路", "画中画", "字幕", "截图", "1x").map(::bounds)
+        assertTrue("Title $title overlaps $buttons", buttons.all { it.top >= title.bottom })
+        assertTrue("Clipped toolbar $buttons", buttons.all { it.width() > 0 && it.height() > 0 })
+    }
+
     private fun tap(x: Int, y: Int) {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("input tap $x $y")).use { it.readBytes() }
         SystemClock.sleep(480)
@@ -76,7 +84,10 @@ class OrbisDeviceTest {
                 val ep = TvEpisode(1, 1, "测试片段", "本地生成的无声测试画面", null, null, null, null, clip.toURI().toString())
                 (activity.application as OrbisApplication).container.pendingPlayback =
                     PlaybackRequest(MediaType.Movie, 999999999, "横版视频测试", null, null, 1,
-                        listOf(ep), 0, fromStart = true, sourceName = "本地测试")
+                        listOf(ep), 0, fromStart = true, sourceName = "本地测试",
+                        playLines = listOf("线路甲", "线路乙").map { name ->
+                            VideoPlayLine(name, listOf(VideoPlayEpisode("测试片段", clip.toURI().toString())))
+                        })
                 activity.setContent { OrbisTheme { VideoPlayerScreen { activity.finish() } } }
                 vm = ViewModelProvider(activity)[VideoPlayerViewModel::class.java]
             }
@@ -99,6 +110,7 @@ class OrbisDeviceTest {
                 tap(display.widthPixels / 2, display.heightPixels / 3)
                 SystemClock.sleep(600)
             }
+            assertHeaderRows()
             capture("portrait")
             scenario.onActivity {
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, it.requestedOrientation)
@@ -117,6 +129,7 @@ class OrbisDeviceTest {
             click("全屏")
             eventually("Landscape") { context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             SystemClock.sleep(1500)
+            assertHeaderRows()
             capture("landscape")
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             eventually("Portrait on back") { context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
@@ -126,6 +139,15 @@ class OrbisDeviceTest {
             SystemClock.sleep(700)
             click("退出全屏")
             eventually("Exit fullscreen") { context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
+            SystemClock.sleep(650)
+            scenario.onActivity { vm.seekTo(4000) }
+            eventually("seek") { vm.uiState.value.positionMs >= 3500 }
+            click("选集")
+            click("线路乙")
+            eventually("Switch line without restarting") {
+                val state = vm.uiState.value
+                state.currentLineName == "线路乙" && state.isPlaying && state.positionMs >= 3500
+            }
         }
         clip.delete()
     }
@@ -183,6 +205,59 @@ class OrbisDeviceTest {
             encoder.release()
             if (track >= 0) muxer.stop()
             muxer.release()
+        }
+    }
+
+    @Test
+    fun homeShelvesAndFavorites() {
+        val library = BookLibrary(context)
+        val books = listOf("山间手记", "海岸", "星图").map { name ->
+            val file = File(context.cacheDir, "$name.txt")
+            file.writeText("第一章 清晨\n" + "书页与阅读进度测试。\n".repeat(120))
+            try { kotlinx.coroutines.runBlocking { library.import(android.net.Uri.fromFile(file)) } }
+            finally { file.delete() }
+        }
+        val book = books.first()
+        library.prefs.edit().putLong("read:" + book.id, System.currentTimeMillis())
+            .putFloat("progress:" + book.id, 0.36f).apply()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                eventually("Shelf populated") { node("继续阅读") != null }
+                SystemClock.sleep(700)
+                capture("home-books")
+                click("下一项")
+                eventually("Next edition") { node("2 / 3") != null }
+                SystemClock.sleep(450)
+                capture("home-orbit")
+                click("上一项")
+                eventually("Previous edition") { node("36%") != null }
+                click("收藏书籍")
+                eventually("Favorite saved") { library.prefs.getStringSet("favorites", null)?.contains(book.id) == true }
+                click("收藏")
+                eventually("Favorite is visible") { node("取消收藏") != null && node("山间手记") != null }
+                click("在读")
+                eventually("Reading progress") { node("36%") != null }
+                click("切换区域")
+                click("音区")
+                eventually("Music shelf") { node("在听") != null }
+                SystemClock.sleep(600)
+                capture("home-music")
+                click("切换区域")
+                click("影区")
+                eventually("Cinema shelf") { node("已看完") != null }
+                SystemClock.sleep(600)
+                capture("home-video")
+                click("切换区域")
+                click("书区")
+                eventually("Return to reading") { node("36%") != null }
+                click("继续阅读")
+                eventually("Reader opened") { node("目录") != null }
+            }
+        } finally {
+            books.forEach { File(context.filesDir, "books/" + it.id).deleteRecursively() }
+            val stars = library.prefs.getStringSet("favorites", null).orEmpty() - book.id
+            library.prefs.edit().putStringSet("favorites", stars).remove("read:" + book.id)
+                .remove("progress:" + book.id).remove("offset:" + book.id).remove("chapter:" + book.id).apply()
         }
     }
 

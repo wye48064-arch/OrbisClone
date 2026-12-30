@@ -6,8 +6,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.Dispatchers
 
 private val Context.musicLibraryDataStore by preferencesDataStore(name = "orbis_music_library")
 
@@ -18,25 +18,48 @@ class MusicLibraryStore(private val context: Context) {
     private val trackListType = TypeToken.getParameterized(List::class.java, MusicTrack::class.java).type
 
     private object Keys {
+        val LOCAL = stringPreferencesKey("local_tracks")
         val RECENT = stringPreferencesKey("recent_tracks_json")
         val LIKED = stringPreferencesKey("liked_tracks_json")
     }
 
-    private fun parse(prefs: androidx.datastore.preferences.core.Preferences, key: androidx.datastore.preferences.core.Preferences.Key<String>): List<MusicTrack> {
-        val raw = prefs[key] ?: return emptyList()
+    private fun parse(raw: String?): List<MusicTrack> {
+        if (raw == null) return emptyList()
         return runCatching { gson.fromJson<List<MusicTrack>>(raw, trackListType) }.getOrNull().orEmpty().map {
             if (it.sourceId == null || it.id.startsWith("${it.sourceId}:")) it
             else it.copy(id = "${it.sourceId}:${it.id}")
         }
     }
 
-    val recentTracks: Flow<List<MusicTrack>> = dataStore.data.map { parse(it, Keys.RECENT) }
-    val likedTracks: Flow<List<MusicTrack>> = dataStore.data.map { parse(it, Keys.LIKED) }
+    private fun tracks(key: androidx.datastore.preferences.core.Preferences.Key<String>) =
+        dataStore.data.map { it[key] }.distinctUntilChanged().map(::parse).flowOn(Dispatchers.IO)
+
+    val localTracks = tracks(Keys.LOCAL)
+    val recentTracks = tracks(Keys.RECENT)
+    val likedTracks = tracks(Keys.LIKED)
+
+    suspend fun addLocal(items: List<MusicTrack>) {
+        if (items.isEmpty()) return
+        dataStore.edit { prefs ->
+            prefs[Keys.LOCAL] = gson.toJson((items + parse(prefs[Keys.LOCAL])).distinctBy { it.id })
+        }
+    }
+
     val likedIds: Flow<Set<String>> = likedTracks.map { list -> list.map { it.id }.toSet() }
+
+    private fun positionKey(id: String) = androidx.datastore.preferences.core.longPreferencesKey("position:$id")
+    val positions = dataStore.data.map { prefs ->
+        prefs.asMap().entries.filter { it.key.name.startsWith("position:") }
+            .associate { it.key.name.removePrefix("position:") to (it.value as Long) }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    suspend fun savePosition(id: String, ms: Long) {
+        dataStore.edit { it[positionKey(id)] = ms.coerceAtLeast(0) }
+    }
 
     suspend fun recordRecent(track: MusicTrack) {
         dataStore.edit { prefs ->
-            val current = parse(prefs, Keys.RECENT)
+            val current = parse(prefs[Keys.RECENT])
             val updated = (listOf(track) + current.filterNot { it.id == track.id }).take(50)
             prefs[Keys.RECENT] = gson.toJson(updated)
         }
@@ -45,7 +68,7 @@ class MusicLibraryStore(private val context: Context) {
     suspend fun toggleLike(track: MusicTrack): Boolean {
         var nowLiked = false
         dataStore.edit { prefs ->
-            val current = parse(prefs, Keys.LIKED)
+            val current = parse(prefs[Keys.LIKED])
             val exists = current.any { it.id == track.id }
             nowLiked = !exists
             val updated = if (exists) current.filterNot { it.id == track.id } else listOf(track) + current
@@ -55,6 +78,9 @@ class MusicLibraryStore(private val context: Context) {
     }
 
     suspend fun clearRecent() {
-        dataStore.edit { it[Keys.RECENT] = "[]" }
+        dataStore.edit { prefs ->
+            parse(prefs[Keys.RECENT]).forEach { prefs.remove(positionKey(it.id)) }
+            prefs[Keys.RECENT] = "[]"
+        }
     }
 }

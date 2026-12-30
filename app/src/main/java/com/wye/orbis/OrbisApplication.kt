@@ -194,8 +194,11 @@ class AppContainer(context: Context) {
     /** 音库：用户导入音源 / 本地记录 / 仓库 / 全局播放器（ExoPlayer + 队列 + MediaSession） */
     val musicSourceStore: MusicSourceStore = MusicSourceStore(appContext)
     val musicLibraryStore: MusicLibraryStore = MusicLibraryStore(appContext)
-    val musicRepository: MusicRepository = MusicRepository(musicSourceStore, okHttpClient)
-    private var musicPlaybackInstance: MusicPlayback? = null
+    val musicRepository: MusicRepository = MusicRepository(musicLibraryStore, musicSourceStore, okHttpClient)
+    private val playbackState = androidx.compose.runtime.mutableStateOf<MusicPlayback?>(null)
+    private var musicPlaybackInstance: MusicPlayback?
+        get() = playbackState.value
+        set(value) { playbackState.value = value }
     val musicPlayback: MusicPlayback
         get() = musicPlaybackInstance ?: synchronized(this) {
             musicPlaybackInstance ?: MusicPlayback(appContext, applicationScope, musicRepository, musicLibraryStore)

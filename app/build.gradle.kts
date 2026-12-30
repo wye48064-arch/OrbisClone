@@ -12,6 +12,7 @@ android {
     }
 
     defaultConfig {
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.wye.orbis.music"
         applicationId = "com.wye.orbis"
         // Glasmio（MeiloX 同款液态玻璃框架）要求 API 31+，安卓 12 起可装
         minSdk = 31
@@ -76,6 +77,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
     implementation(libs.glasmio.scaffold)
+    implementation("net.openid:appauth:0.11.1")
     // 影库：TMDB 接口 / 图片 / 本地存储 / 播放器
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.gson)

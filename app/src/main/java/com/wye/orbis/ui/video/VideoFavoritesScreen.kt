@@ -120,18 +120,7 @@ fun VideoFavoritesScreen(
                             items = state.favorites,
                             key = { it.key },
                         ) { fav ->
-                            val brief = VideoBrief(
-                                mediaType = MediaType.from(fav.mediaType) ?: MediaType.Movie,
-                                tmdbId = fav.tmdbId,
-                                title = fav.title,
-                                posterPath = fav.posterPath,
-                                backdropPath = fav.backdropPath,
-                                year = fav.year,
-                                score = fav.score,
-                                overview = "",
-                                sourceId = fav.sourceId.orEmpty().ifBlank { VideoSourceIds.TMDB },
-                                vodId = fav.vodId.orEmpty(),
-                            )
+                            val brief = fav.toBrief()
                             PosterCard(
                                 brief = brief,
                                 imageBase = state.imageBase,
@@ -169,3 +158,16 @@ fun VideoFavoritesScreen(
         },
     )
 }
+
+internal fun VideoFavorite.toBrief() = VideoBrief(
+    mediaType = MediaType.from(this.mediaType) ?: MediaType.Movie,
+    tmdbId = this.tmdbId,
+    title = this.title,
+    posterPath = this.posterPath,
+    backdropPath = this.backdropPath,
+    year = this.year,
+    score = this.score,
+    overview = "",
+    sourceId = this.sourceId.orEmpty().ifBlank { VideoSourceIds.TMDB },
+    vodId = this.vodId.orEmpty(),
+)

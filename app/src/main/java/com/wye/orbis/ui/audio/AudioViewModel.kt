@@ -8,8 +8,11 @@ import com.wye.orbis.data.audio.MusicHome
 import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicSourceConfig
 import com.wye.orbis.data.audio.MusicTrack
-import com.wye.orbis.data.audio.PlaceholderMusic
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,10 +38,15 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     val sources: StateFlow<List<MusicSourceConfig>> = container.musicSourceStore.sources
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _home = MutableStateFlow(PlaceholderMusic.home)
+    val account = repository.account
+    val selected = container.musicSourceStore.selected.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    fun select(id: String) { viewModelScope.launch { container.musicSourceStore.select(id) } }
+
+    private val emptyHome = MusicHome(emptyList(), emptyList(), emptyList(), emptyList(), true)
+    private val _home = MutableStateFlow(emptyHome)
     val home: StateFlow<MusicHome> = _home.asStateFlow()
 
-    private val _libraryPlaylists = MutableStateFlow(PlaceholderMusic.playlists)
+    private val _libraryPlaylists = MutableStateFlow(emptyList<MusicPlaylist>())
     val libraryPlaylists: StateFlow<List<MusicPlaylist>> = _libraryPlaylists.asStateFlow()
 
     private val _homeLoading = MutableStateFlow(false)
@@ -53,7 +61,13 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // 音源导入 / 启用 / 删除后自动重新拉取首页与歌单
         viewModelScope.launch {
-            container.musicSourceStore.sources.collectLatest {
+            combine(container.musicSourceStore.sources, container.musicSourceStore.selected,
+                container.musicLibraryStore.localTracks, account.signedIn) { configs, id, local, login ->
+                account.check(configs)
+                Triple(configs.filter { it.enabled && (id.isEmpty() || it.id == id) }, id to local, login)
+            }.distinctUntilChanged().collectLatest {
+                _home.value = emptyHome
+                _libraryPlaylists.value = emptyList()
                 refreshHome()
                 if (_explore.value.query.isNotBlank()) onQueryChange(_explore.value.query)
             }
@@ -64,12 +78,8 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         homeJob?.cancel()
         homeJob = viewModelScope.launch {
             _homeLoading.value = true
-            val loaded = runCatching { repository.loadHome() }.getOrElse {
-                PlaceholderMusic.home.copy(
-                    usingPlaceholder = true,
-                    message = "加载失败：${it.message ?: "未知错误"}，已用占位版式展示",
-                )
-            }
+            val loaded = runCatching { withContext(Dispatchers.IO) { repository.loadHome() } }
+                .getOrElse { emptyHome.copy(message = "无法加载音源") }
             ensureActive()
             _home.value = loaded
             _libraryPlaylists.value = loaded.playlists
@@ -80,7 +90,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshAll() = refreshHome()
 
     fun onQueryChange(query: String) {
-        _explore.update { it.copy(query = query) }
+        _explore.update { ExploreUiState(query = query, searching = query.isNotBlank()) }
         searchJob?.cancel()
         if (query.isBlank()) {
             _explore.update { it.copy(searching = false, results = null, error = null) }
@@ -89,7 +99,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             delay(320)
             _explore.update { it.copy(searching = true, error = null) }
-            val result = runCatching { repository.search(query).getOrThrow() }
+            val result = runCatching { withContext(Dispatchers.IO) { repository.search(query).getOrThrow() } }
             ensureActive()
             if (_explore.value.query == query) {
                 result.onSuccess { list ->

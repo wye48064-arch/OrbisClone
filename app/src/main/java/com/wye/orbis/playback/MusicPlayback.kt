@@ -78,9 +78,9 @@ class MusicPlayback(
         }
     }
 
-    fun playQueue(tracks: List<MusicTrack>, startIndex: Int) {
+    fun playQueue(tracks: List<MusicTrack>, startIndex: Int, resumeMs: Long = 0L) {
         ensureService()
-        queueManager.playQueue(tracks, startIndex)
+        queueManager.playQueue(tracks, startIndex, resumeMs)
     }
 
     fun playSingle(track: MusicTrack, queue: List<MusicTrack> = listOf(track)) {

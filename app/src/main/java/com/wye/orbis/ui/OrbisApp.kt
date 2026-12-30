@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -82,7 +83,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.BoxScope
 import com.wye.orbis.ui.components.LocalPageOverlay
 import com.wye.orbis.ui.books.ReaderScreen
-import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -131,22 +135,28 @@ fun OrbisApp() {
     val currentTab = selectedTab.takeIf { currentRoute == OrbisTab.Home.route }
     val showBottomBar = backStackEntry == null || currentTab != null
 
-    // 底栏滚动联动：当前页面把自己的纵向 ScrollState 注册进 barLink，
-    // 这里用 Glasmio 官方状态（与 MeiloX 同一套 scroll-away 逻辑）统一驱动底栏收缩 / 展开
     val barLink = rememberOrbisBarScrollLink()
-    val barState = rememberGlasmioNavigationScrollState(
-        scrollState = barLink.activeScrollState,
-        enabled = barLink.activeScrollState != null,
-    )
-    barLink.barState = barState
-
-    // 切换页面 / 切 Tab 时底栏恢复展开（spring 过渡回完整四 Tab）
-    LaunchedEffect(currentRoute, selectedTab) {
-        barState.expand()
-    }
+    LaunchedEffect(currentRoute, selectedTab) { barLink.expand() }
 
     // 底栏和迷你播放器复用页面的采样层。视频播放器不创建玻璃宿主。
     val overlay: @Composable BoxScope.() -> Unit = {
+        val miniPlayback = app.container.currentMusicPlayback()
+        val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null
+        val compact = animateFloatAsState(
+            targetValue = if (showBottomBar && hasTrack && barLink.compact) 1f else 0f,
+            animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
+        )
+        val hint = animateFloatAsState(if (!hasTrack && barLink.compact) 1f else 0f, label = "navigationHint")
+        if (showBottomBar && currentTab != OrbisTab.Home) {
+            androidx.compose.foundation.layout.Spacer(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (hasTrack) 188.dp else 116.dp)
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                        androidx.compose.ui.graphics.Color.Transparent,
+                        androidx.compose.ui.graphics.Color.Black.copy(.70f),
+                        androidx.compose.ui.graphics.Color.Black.copy(.94f)
+                    )))
+            )
+        }
         // 悬浮液态玻璃底栏，叠在页面之上（页面内容从玻璃底下透出来）
         AnimatedVisibility(
             visible = showBottomBar,
@@ -174,29 +184,38 @@ fun OrbisApp() {
                 onSearch = {
                     navController.navigate(Routes.SEARCH) { launchSingleTop = true }
                 },
-                onExpand = { barState.expand() },
-                compactProgress = barState.compactProgress,
-                hintProgress = barState.scrollHintProgress,
+                onExpand = { barLink.expand() },
+                compactProgress = compact,
+                hintProgress = hint,
             )
         }
 
         // 音库全局迷你播放条：悬浮在底栏上方（非 Tab 页时贴近底部），播放页内隐藏
-        val miniPlayback = app.container.currentMusicPlayback()
-        if (miniPlayback != null) {
+        if (miniPlayback != null && currentRoute != Routes.VIDEO_PLAYER) {
             AudioMiniPlayerOverlay(
                 playback = miniPlayback,
                 visible = currentRoute != Routes.AUDIO_PLAYER,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        bottom = if (showBottomBar) 86.dp else 12.dp,
-                    ),
+                    .layout { measurable, bounds ->
+                        val p = compact.value.coerceIn(0f, 1f)
+                        val inset = (20.dp.toPx() + p * 66.dp.toPx()).roundToInt()
+                        val width = (bounds.maxWidth - inset * 2).coerceAtLeast(1)
+                        val child = measurable.measure(bounds.copy(minWidth = width, maxWidth = width, minHeight = 0))
+                        val bottom = if (!showBottomBar) 12.dp.roundToPx() else
+                            (80.dp.toPx() - 65.dp.toPx() * ((p - .6f) / .4f).coerceIn(0f, 1f)).roundToInt()
+                        layout(bounds.maxWidth, child.height + bottom) { child.placeRelative(inset, 0) }
+                    },
                 onClick = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
                 onNext = { miniPlayback.queueManager.playNext() },
             )
+        }
+    }
+    // Preserve the navigation lens and its animation state when the selected backdrop changes.
+    val sharedBar = remember {
+        androidx.compose.runtime.movableContentOf { content: @Composable BoxScope.() -> Unit ->
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), content = content)
         }
     }
     CompositionLocalProvider(LocalPageOverlay provides overlay) {
@@ -240,13 +259,16 @@ fun OrbisApp() {
                     retainedTabKeys = keys,
                 ) { route ->
                     NavEntry(route, contentKey = route) {
+                        // Retained tabs share a back stack. Only the visible entry draws glass navigation.
+                        val tabOverlay: @Composable BoxScope.() -> Unit = if (route == selectedTab.route) ({ sharedBar(overlay) }) else ({})
+                        CompositionLocalProvider(LocalPageOverlay provides tabOverlay) {
                         when (OrbisTab.entries.first { it.route == route }) {
                             OrbisTab.Home -> HomeScreen(
                                 onTab = { selectedTab = it },
                                 onRead = { navController.navigate("reader/$it") },
                                 onPlay = ::handlePlay,
                                 onMusic = { navController.navigate(Routes.AUDIO_PLAYER) },
-                                barLink = barLink,
+                                onDetail = { navController.navigate(Routes.videoDetail(it)) },
                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                             )
                             OrbisTab.Books -> BooksScreen(
@@ -281,6 +303,7 @@ fun OrbisApp() {
                                 onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
                                 onPlay = { request -> handlePlay(request) },
                             )
+                        }
                         }
                     }
                 }

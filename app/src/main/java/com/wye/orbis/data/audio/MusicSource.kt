@@ -59,6 +59,10 @@ object MusicSourceParser {
         MusicSourceConfig(
             id = id,
             name = name,
+            oauth = obj.getAsJsonObject("oauth")?.let {
+                MusicOAuth(it.reqString("clientId", "客户端 ID"), it.reqString("authorize", "授权地址"),
+                    it.reqString("token", "令牌地址")).also { auth -> auth.validate(baseUrl) }
+            },
             version = version,
             baseUrl = baseUrl,
             endpoints = SourceEndpoints(search = search, playlists = playlists, playUrl = playUrl, lyrics = lyrics),
@@ -93,6 +97,10 @@ class MusicSourceStore(private val context: Context) {
     private val listType = TypeToken.getParameterized(List::class.java, MusicSourceConfig::class.java).type
     private val key = stringPreferencesKey("sources_json")
 
+    private val choice = stringPreferencesKey("selected_source")
+    val selected = dataStore.data.map { it[choice] ?: "" }
+    suspend fun select(id: String) { dataStore.edit { it[choice] = id } }
+
     val sources: Flow<List<MusicSourceConfig>> = dataStore.data.map { prefs ->
         val raw = prefs[key] ?: return@map emptyList()
         runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull().orEmpty()
@@ -117,6 +125,7 @@ class MusicSourceStore(private val context: Context) {
 
     suspend fun setEnabled(id: String, enabled: Boolean) {
         dataStore.edit { prefs ->
+            if (!enabled && prefs[choice] == id) prefs.remove(choice)
             val current = prefs[key]?.let { raw ->
                 runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull()
             }.orEmpty()
@@ -127,6 +136,7 @@ class MusicSourceStore(private val context: Context) {
 
     suspend fun delete(id: String) {
         dataStore.edit { prefs ->
+            if (prefs[choice] == id) prefs.remove(choice)
             val current = prefs[key]?.let { raw ->
                 runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull()
             }.orEmpty()
@@ -143,6 +153,7 @@ class MusicSourceApi(
     val config: MusicSourceConfig,
     private val client: OkHttpClient,
     private val gson: Gson = Gson(),
+    private val account: MusicAccount? = null,
 ) {
     private fun fill(template: String, vars: Map<String, String>): String {
         var out = template
@@ -164,7 +175,8 @@ class MusicSourceApi(
 
     private fun get(url: String): String {
         val request = Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { resp ->
+        (account?.authorizedCall(config, request) ?: client.newCall(request)).execute().use { resp ->
+            if (resp.code == 401) account?.unauthorized(resp.request)
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} ${resp.message}")
             return resp.body?.string().orEmpty()
         }

@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.Separator
-import com.wye.orbis.ui.theme.SignalVermilion
+import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
@@ -52,7 +52,7 @@ fun OrbisLargeTitleBar(
     title: String,
     modifier: Modifier = Modifier,
     eyebrow: String? = null,
-    eyebrowDotColor: Color = SignalVermilion,
+    eyebrowDotColor: Color = SystemBlue,
     showRule: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {

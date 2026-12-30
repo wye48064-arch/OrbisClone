@@ -41,6 +41,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
     var books by remember { mutableStateOf<List<Book>>(emptyList()) }
     var grid by remember { mutableStateOf(prefs.getBoolean("grid", true)) }
     var group by rememberSaveable { mutableStateOf("") }
+    var favorites by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     var edit by remember { mutableStateOf<Book?>(null) }
     var more by remember { mutableStateOf(false) }
@@ -59,6 +60,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
             try {
                 library.import(uri)
                 group = ""
+                favorites = false
                 history = false
                 version++
             } catch (e: Exception) {
@@ -72,23 +74,21 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
     fun groupOf(book: Book) = prefs.getString("group:" + book.id, "").orEmpty()
     fun lastRead(book: Book) = prefs.getLong("read:" + book.id, 0L)
     fun progress(book: Book) = prefs.getFloat("progress:" + book.id, 0f)
+    var stars by remember(version) { mutableStateOf(prefs.getStringSet("favorites", null).orEmpty().toSet()) }
     val groups = books.map(::groupOf).filter { it.isNotEmpty() }.distinct()
-    val visible = books.filter { if (history) lastRead(it) > 0 else group.isBlank() || groupOf(it) == group }
-    val recent = books.firstOrNull { lastRead(it) > 0 }
-    val columns = if (grid && !history) 3 else 1
+    val visible = books.filter { if (favorites) it.id in stars else if (history) lastRead(it) > 0 else group.isBlank() || groupOf(it) == group }
+    val recent = books.firstOrNull { lastRead(it) > 0 && progress(it) < 1f }
+    val columns = if (grid && !history) 2 else 1
     val state = rememberLazyGridState()
-    LaunchedEffect(group, history, grid) { state.scrollToItem(0) }
+    LaunchedEffect(group, history, favorites, grid) { state.scrollToItem(0) }
     OrbisGlassPage {
         Column(
             Modifier
                 .fillMaxSize()
-                .background(PureBlack)
-                .orbisHairlineGrid(),
+                .background(PureBlack),
         ) {
             OrbisLargeTitleBar(
                 title = "书库",
-                eyebrow = "01 / BOOKS · ${books.size.toString().padStart(2, '0')} 本本地",
-                showRule = true,
             ) {
                 GlasmioIconButton(onClick = ::importBook) {
                     SfIcon("plus", "导入电子书", size = 19.dp, tint = LabelPrimary)
@@ -113,7 +113,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
             }
             if (busy) LinearProgressIndicator(
                 Modifier.fillMaxWidth().height(2.dp),
-                color = SignalVermilion,
+                color = SystemBlue,
                 trackColor = Separator,
             )
             if (message.isNotEmpty()) {
@@ -126,61 +126,16 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
             }
             if (books.isEmpty()) {
                 Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 120.dp),
-                    horizontalAlignment = Alignment.Start,
+                    Modifier.fillMaxWidth().weight(1f).padding(bottom = 100.dp).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(PaperBg, RoundedCornerShape(6.dp))
-                            .border(1.dp, PaperRule, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 24.dp, vertical = 28.dp),
-                    ) {
-                        OrbisMetaTag(
-                            text = "00 / 空书架 · LOCAL ARCHIVE",
-                            showDot = true,
-                            dotColor = SignalVermilion,
-                            textColor = PaperStone,
-                        )
-                        Text(
-                            "从一本书开始。",
-                            modifier = Modifier.padding(top = 14.dp),
-                            color = PaperInk,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 28.sp,
-                            letterSpacing = (-0.5).sp,
-                        )
-                        Text(
-                            "支持本地 TXT / EPUB 精排导入，藏品与进度仅留在本机。",
-                            modifier = Modifier.padding(top = 8.dp),
-                            color = PaperBody,
-                            fontSize = 14.sp,
-                            lineHeight = 21.sp,
-                        )
-                        Spacer(Modifier.height(22.dp))
-                        Row(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(PaperInk)
-                                .clickable(onClick = ::importBook)
-                                .padding(horizontal = 18.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OrbisSignalDot(color = SignalVermilion, size = 5.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "导入电子书",
-                                color = PaperBg,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                    SfIcon("book", null, size = 52.dp, tint = SystemBlue)
+                    Spacer(Modifier.height(18.dp))
+                    Text("从一本书开始", color = LabelPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text("支持 TXT 和 EPUB", Modifier.padding(vertical = 10.dp), color = LabelSecondary, fontSize = 15.sp)
+                    io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = ::importBook) {
+                        Text("导入电子书", color = SystemBlue, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else {
@@ -190,35 +145,33 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    (listOf("全部", "在读 · 记录") + groups).forEachIndexed { index, label ->
-                        val active = if (history) index == 1 else if (group.isBlank()) index == 0 else index >= 2 && label == group
+                    (listOf("全部", "阅读记录", "收藏") + groups).forEachIndexed { index, label ->
+                        val active = if (favorites) index == 2 else if (history) index == 1 else if (group.isBlank()) index == 0 else index >= 3 && label == group
                         OrbisEditorialPill(
                             label = label,
                             selected = active,
-                            accentDot = true,
-                            onClick = { history = index == 1; group = if (index >= 2) label else "" },
+                            accentDot = false,
+                            onClick = { favorites = index == 2; history = index == 1; group = if (index >= 3) label else "" },
                         )
                     }
                 }
-                OrbisCrosshairRule(horizontalInset = 20.dp)
-                val connection = barLink.barState?.nestedScrollConnection
                 LazyVerticalGrid(
                     GridCells.Fixed(columns),
                     state = state,
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 180.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.weight(1f).then(if (connection != null) Modifier.nestedScroll(connection) else Modifier),
+                    modifier = Modifier.weight(1f).nestedScroll(barLink),
                 ) {
-                    if (!history && group.isBlank() && recent != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (!favorites && !history && group.isBlank() && recent != null) item(span = { GridItemSpan(maxLineSpan) }) {
                         val chapter = recent.chapters.getOrNull(prefs.getInt("chapter:" + recent.id, 0)).orEmpty()
                         val pct = (progress(recent) * 100).toInt().coerceIn(0, 100)
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(PaperBg)
-                                .border(1.dp, PaperRule, RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(HomeGlassFill)
+                                .border(1.dp, HomeGlassRim, RoundedCornerShape(22.dp))
                                 .clickable { onRead(recent.id) }
                                 .padding(14.dp),
                         ) {
@@ -228,15 +181,15 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                                     OrbisMetaTag(
                                         text = "正在阅读 · ${pct.toString().padStart(2, '0')}%",
                                         showDot = true,
-                                        dotColor = SignalVermilion,
-                                        textColor = PaperSignalText,
+                                        dotColor = SystemBlue,
+                                        textColor = SystemBlue,
                                     )
                                     Text(
                                         recent.title,
-                                        fontFamily = FontFamily.Serif,
+                                        fontFamily = FontFamily.Default,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 20.sp,
-                                        color = PaperInk,
+                                        color = LabelPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(top = 4.dp),
@@ -244,7 +197,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                                     if (chapter.isNotBlank()) {
                                         Text(
                                             chapter,
-                                            color = PaperBody,
+                                            color = BodyText,
                                             fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -252,29 +205,29 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                                         )
                                     }
                                 }
-                                SfIcon("chevron.right", null, tint = PaperStone, size = 15.dp)
+                                SfIcon("chevron.right", null, tint = LabelSecondary, size = 15.dp)
                             }
                             Spacer(Modifier.height(12.dp))
                             Box(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(2.dp)
-                                    .background(PaperLine),
+                                    .background(Separator),
                             ) {
                                 Box(
                                     Modifier
                                         .fillMaxWidth(progress(recent).coerceIn(0.02f, 1f))
                                         .fillMaxHeight()
-                                        .background(SignalVermilion),
+                                        .background(SystemBlue),
                                 )
                             }
                         }
                     }
                     if (visible.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            "暂无阅读记录",
+                            if (favorites) "还没有收藏的书" else "暂无阅读记录",
                             color = LabelSecondary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = FontFamily.Default,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(vertical = 24.dp),
                         )
@@ -282,14 +235,14 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                     items(visible, key = { it.id }) { book ->
                         val isReading = lastRead(book) > 0L
                         val pct = (progress(book) * 100).toInt().coerceIn(0, 100)
-                        val status = if (!isReading) "UNREAD" else "${pct.toString().padStart(2, '0')}%"
+                        val status = if (!isReading) "未读" else "${pct.toString().padStart(2, '0')}%"
                         val open = Modifier.clickable { onRead(book.id) }
                         @Composable fun Caption(modifier: Modifier) {
                             Column(modifier) {
                                 Text(
                                     book.title,
                                     color = LabelPrimary,
-                                    fontFamily = FontFamily.Serif,
+                                    fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = if (columns == 1) 16.sp else 14.sp,
                                     maxLines = 2,
@@ -297,18 +250,22 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                                 )
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     if (isReading) {
-                                        OrbisSignalDot(color = SignalVermilion, size = 4.dp)
+                                        OrbisSignalDot(color = SystemBlue, size = 4.dp)
                                         Spacer(Modifier.width(5.dp))
                                     }
                                     Text(
                                         listOf(status, groupOf(book)).filter(String::isNotBlank).joinToString(" · "),
-                                        color = if (isReading) AnnotationGold else LabelSecondary,
-                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isReading) SystemBlue else LabelSecondary,
+                                        fontFamily = FontFamily.Default,
                                         fontSize = 10.sp,
                                         letterSpacing = 0.4.sp,
                                         maxLines = 1,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    BookHeart(book.id in stars) {
+                                        stars = if (book.id in stars) stars - book.id else stars + book.id
+                                        prefs.edit().putStringSet("favorites", stars).apply()
+                                    }
                                     Box(Modifier.size(32.dp).clickable { edit = book }, contentAlignment = Alignment.Center) {
                                         SfIcon("ellipsis", "管理分组", size = 14.dp, tint = LabelSecondary)
                                     }
@@ -339,7 +296,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                 Text(book.title, maxLines = 1)
                 OutlinedTextField(name, { name = it.take(24) }, singleLine = true, label = { Text("分组名称，留空移出") })
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    groups.forEach { g -> TextButton({ name = g }) { Text(g, color = SignalVermilion) } }
+                    groups.forEach { g -> TextButton({ name = g }) { Text(g, color = SystemBlue) } }
                 }
             }
         }, confirmButton = {
@@ -348,7 +305,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                 edit = null
                 group = ""
                 version++
-            }) { Text("完成", color = SignalVermilion) }
+            }) { Text("完成", color = SystemBlue) }
         })
     }
 }
@@ -361,12 +318,12 @@ private fun Cover(book: Book, modifier: Modifier, onPaper: Boolean = false) {
             .aspectRatio(0.7f)
             .clip(RoundedCornerShape(3.dp))
             .background(Color(ink[Math.floorMod(book.title.hashCode(), ink.size)]))
-            .border(1.dp, if (onPaper) PaperLine else HairlineRule, RoundedCornerShape(3.dp)),
+            .border(1.dp, if (onPaper) Separator else HairlineRule, RoundedCornerShape(3.dp)),
     ) {
         Text(
             book.title,
-            color = PaperBg,
-            fontFamily = FontFamily.Serif,
+            color = LabelPrimary,
+            fontFamily = FontFamily.Default,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(9.dp),

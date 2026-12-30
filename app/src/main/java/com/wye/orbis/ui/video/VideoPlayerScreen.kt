@@ -51,6 +51,12 @@ import androidx.compose.foundation.layout.Spacer
 import android.net.TrafficStats
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1532,7 +1538,9 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     val pipActive = PipController.inPip || activity?.isInPictureInPictureMode == true || inPip
 
     val systemInsets = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
-    val topInset = if (isLandscape) 4.dp else systemInsets.calculateTopPadding() + 8.dp
+    // 全屏状态下刘海和系统栏可能占同一块空间，只取各边的最大值。
+    val headerInsets = if (isLandscape) WindowInsets.displayCutout
+        else WindowInsets.displayCutout.union(WindowInsets.systemBarsIgnoringVisibility)
     val bottomInset = if (isLandscape) 8.dp else systemInsets.calculateBottomPadding() + 18.dp
     Box(
         Modifier.fillMaxSize().background(Color.Black).clipToBounds()
@@ -1929,89 +1937,6 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     ),
             ) {
                 val episode = vm.currentEpisode()
-                Row(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 40.dp)
-                        .padding(horizontal = if (isLandscape) 16.dp else if (configuration.screenWidthDp >= 376) 10.dp else 0.dp)
-                        .fillMaxWidth()
-                        .then(if (configuration.screenWidthDp < 352) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    PlayerBareIconButton(
-                        systemName = "xmark",
-                        contentDescription = "关闭",
-                        onClick = {
-                            if (isLandscape) {
-                                toggleFullscreen()
-                            } else {
-                                vm.saveProgress()
-                                onBack()
-                            }
-                        },
-                    )
-                    PlayerBareIconButton(
-                        systemName = "tv",
-                        contentDescription = "投屏",
-                        onClick = {
-                            showHint("投屏暂未接入设备")
-                            wake()
-                        },
-                    )
-                    PlayerBareIconButton(
-                        systemName = if (isLandscape) "arrow.down.right.and.arrow.up.left" else "arrow.up.left.and.arrow.down.right",
-                        contentDescription = if (isLandscape) "退出全屏" else "全屏",
-                        onClick = {
-                            toggleFullscreen()
-                            wake()
-                        },
-                    )
-                    PlayerBareIconButton(
-                        systemName = "arrow.clockwise",
-                        contentDescription = "刷新换线路",
-                        onClick = {
-                            panel = "sources"
-                            vm.loadSourceOptions()
-                            wake()
-                        },
-                    )
-                    if (isLandscape) Spacer(Modifier.width((configuration.screenWidthDp.dp - 580.dp).coerceAtLeast(0.dp)))
-                    PlayerBareIconButton(
-                        systemName = "pip.enter",
-                        contentDescription = "画中画",
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                runCatching {
-                                    activity?.enterPictureInPictureMode(
-                                        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build(),
-                                    )
-                                }
-                            }
-                            wake()
-                        },
-                    )
-                    PlayerBareIconButton(
-                        systemName = "captions.bubble",
-                        contentDescription = "字幕",
-                        onClick = {
-                            panel = "tracks"
-                            wake()
-                        },
-                    )
-                    PlayerBareIconButton(
-                        systemName = "camera",
-                        contentDescription = "截图",
-                        onClick = {
-                            captureFrame()
-                            wake()
-                        },
-                    )
-                    PlayerBareTextButton(
-                        text = speedLabel(state.speed),
-                        contentDescription = "倍速",
-                        onClick = { panel = "speed"; wake() },
-                    )
-                }
-
                 // 中央大播放键：只在暂停时显示，实心白色三角、无圆圈底
                 if (player != null && !state.isPlaying && !state.ended && !state.isBuffering && state.error == null) {
                     Box(
@@ -2351,17 +2276,114 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 Text(text = hint, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
-        if (!pipActive && request != null && (controlsVisible || state.prefs.keepStatus) && !locked && panel == null) {
+        if (!pipActive && request != null && !locked && panel == null) {
             val ep = vm.currentEpisode()
             val label = if (request.mediaType == MediaType.Tv && ep != null) {
                 "${request.title}  ${episodeCode(ep.seasonNumber, ep.episodeNumber)} ${ep.name}"
             } else request.title
-            PlayerStatus(
-                title = label,
-                modifier = Modifier.align(Alignment.TopCenter).displayCutoutPadding()
-                    .padding(top = topInset, start = 16.dp, end = 16.dp),
-                onOpen = { panel = "description"; wake() },
-            )
+            Column(
+                Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(headerInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(top = if (isLandscape) 2.dp else 6.dp)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (controlsVisible || state.prefs.keepStatus) {
+                    PlayerStatus(
+                        title = label,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        onOpen = { panel = "description"; wake() },
+                    )
+                }
+                if (controlsVisible) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = if (isLandscape) 16.dp else 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = "xmark",
+                                contentDescription = "关闭",
+                                onClick = {
+                                    if (isLandscape) {
+                                        toggleFullscreen()
+                                    } else {
+                                        vm.saveProgress()
+                                        onBack()
+                                    }
+                                },
+                            )
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = "tv",
+                                contentDescription = "投屏",
+                                onClick = {
+                                    showHint("投屏暂未接入设备")
+                                    wake()
+                                },
+                            )
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = if (isLandscape) "arrow.down.right.and.arrow.up.left" else "arrow.up.left.and.arrow.down.right",
+                                contentDescription = if (isLandscape) "退出全屏" else "全屏",
+                                onClick = {
+                                    toggleFullscreen()
+                                    wake()
+                                },
+                            )
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = "arrow.clockwise",
+                                contentDescription = "刷新换线路",
+                                onClick = {
+                                    panel = "sources"
+                                    vm.loadSourceOptions()
+                                    wake()
+                                },
+                            )
+                            if (isLandscape) Spacer(Modifier.weight(2f))
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = "pip.enter",
+                                contentDescription = "画中画",
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        runCatching {
+                                            activity?.enterPictureInPictureMode(
+                                                PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build(),
+                                            )
+                                        }
+                                    }
+                                    wake()
+                                },
+                            )
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = "captions.bubble",
+                                contentDescription = "字幕",
+                                onClick = {
+                                    panel = "tracks"
+                                    wake()
+                                },
+                            )
+                            PlayerBareIconButton(
+                                modifier = Modifier.weight(1f),
+                                systemName = "camera",
+                                contentDescription = "截图",
+                                onClick = {
+                                    captureFrame()
+                                    wake()
+                                },
+                            )
+                            PlayerBareTextButton(
+                                modifier = Modifier.weight(1f),
+                                text = speedLabel(state.speed),
+                                contentDescription = "倍速",
+                                onClick = { panel = "speed"; wake() },
+                            )
+                    }
+                }
+            }
         }
 
         // 选集、换源及设置面板均限制在视频区域内，不采样 PlayerView。
@@ -2561,13 +2583,18 @@ private fun PlayerStatus(title: String, modifier: Modifier, onOpen: () -> Unit) 
             delay(1500L)
         }
     }
-    Row(modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("$time  $bandwidth", color = Color.White, fontSize = 11.sp, maxLines = 1)
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(0.33f), verticalAlignment = Alignment.CenterVertically) {
+            Text(time, color = Color.White, fontSize = 11.sp, maxLines = 1)
+            Text(bandwidth, Modifier.padding(start = 5.dp), color = Color.White, fontSize = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f).clickable(onClickLabel = "影片简介与来源", onClick = onOpen)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.weight(0.48f).heightIn(min = 48.dp).clickable(onClickLabel = "影片简介与来源", onClick = onOpen)
+                .wrapContentHeight().padding(horizontal = 8.dp),
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(battery, color = Color.White, fontSize = 12.sp)
+        Text(battery, Modifier.weight(0.19f), color = Color.White, fontSize = 12.sp,
+            textAlign = TextAlign.End, maxLines = 1)
     }
 }
 

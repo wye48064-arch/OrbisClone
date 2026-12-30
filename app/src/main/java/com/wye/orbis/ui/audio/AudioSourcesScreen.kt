@@ -103,6 +103,7 @@ fun AudioSourcesScreen(
         val parsed = MusicSourceParser.parse(text)
         parsed.onSuccess { config ->
             val replaced = store.upsert(config)
+            app.container.musicRepository.account.check(store.snapshot())
             bannerIsError = false
             banner = (if (replaced) "已更新音源：" else "已导入音源：") + "${config.name} v${config.version}"
         }.onFailure { err ->
@@ -238,11 +239,15 @@ fun AudioSourcesScreen(
                         SourceRow(
                             source = source,
                             onToggle = { enabled ->
-                                scope.launch { store.setEnabled(source.id, enabled) }
+                                scope.launch {
+                                    store.setEnabled(source.id, enabled)
+                                    app.container.musicRepository.account.check(store.snapshot())
+                                }
                             },
                             onDelete = {
                                 scope.launch {
                                     store.delete(source.id)
+                                    app.container.musicRepository.account.check(store.snapshot())
                                     bannerIsError = false
                                     banner = "已删除音源：${source.name}"
                                 }
@@ -391,6 +396,7 @@ fun AudioSourcesScreen(
                                 val parsed = MusicSourceParser.parse(text)
                                 parsed.onSuccess { config ->
                                     val replaced = store.upsert(config)
+                                    app.container.musicRepository.account.check(store.snapshot())
                                     bannerIsError = false
                                     banner = (if (replaced) "已更新音源：" else "已导入音源：") + "${config.name} v${config.version}"
                                     showLinkDialog = false

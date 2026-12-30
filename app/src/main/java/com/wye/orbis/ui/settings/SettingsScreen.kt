@@ -26,11 +26,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.icons.SfIcon
-import com.wye.orbis.ui.components.OrbisCrosshairRule
 import com.wye.orbis.ui.components.OrbisGlassPage
 import com.wye.orbis.ui.components.OrbisMetaTag
 import com.wye.orbis.ui.components.OrbisTopBar
-import com.wye.orbis.ui.components.orbisHairlineGrid
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.components.liquid.orbisBarScroll
 import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
@@ -39,7 +37,7 @@ import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.LabelTertiary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.Separator
-import com.wye.orbis.ui.theme.SignalVermilion
+import com.wye.orbis.ui.theme.SystemBlue
 import com.wye.orbis.ui.theme.SurfaceElevated
 
 /** 设置独立页：官网出版物网格 + 十字准星分组线 + 等宽编号索引 */
@@ -57,7 +55,6 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(PureBlack)
-                .orbisHairlineGrid()
                 .navigationBarsPadding(),
         ) {
             OrbisTopBar(title = "设置", onBack = onBack, showRule = true)
@@ -69,44 +66,39 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .orbisBarScroll(barLink, scrollState),
             ) {
-                val skeletonFillerHeight = maxHeight + 120.dp
+                val bottomClearance = 100.dp
                 Column(modifier = Modifier.fillMaxSize()) {
                     OrbisMetaTag(
-                        text = "01 / 来源与诊断 · SOURCES",
-                        showDot = true,
-                        dotColor = SignalVermilion,
+                        text = "来源与诊断",
+                        showDot = false,
+                        dotColor = SystemBlue,
                         modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 10.dp),
                     )
                     SettingsArchiveRow(
-                        index = "01",
                         symbolName = "film",
                         title = "影视片源管理",
                         onClick = onOpenVideoSources,
                     )
                     HairlineDivider()
                     SettingsArchiveRow(
-                        index = "02",
                         symbolName = "music.note",
                         title = "音源管理",
                         onClick = onOpenAudioSources,
                     )
                     HairlineDivider()
                     SettingsArchiveRow(
-                        index = "03",
                         symbolName = "doc.text",
                         title = "查看上次崩溃日志",
                         onClick = onOpenCrashLog,
                     )
 
                     Spacer(Modifier.height(14.dp))
-                    OrbisCrosshairRule(horizontalInset = 20.dp)
                     OrbisMetaTag(
-                        text = "02 / 偏好分组 · PREFERENCES",
+                        text = "偏好设置",
                         modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 10.dp),
                     )
                     SettingsGroup.entries.forEachIndexed { index, group ->
                         SettingsArchiveRow(
-                            index = (index + 1).toString().padStart(2, '0'),
                             symbolName = group.symbolName,
                             title = group.title,
                             onClick = { onOpenGroup(group) },
@@ -115,8 +107,7 @@ fun SettingsScreen(
                             HairlineDivider()
                         }
                     }
-                    // 骨架阶段占位：留出不可见的滚动余量，让设置页滚动也能联动底栏；接入真实选项后删掉
-                    Spacer(Modifier.height(skeletonFillerHeight))
+                    Spacer(Modifier.height(bottomClearance))
                 }
             }
         }
@@ -136,7 +127,6 @@ private fun HairlineDivider() {
 
 @Composable
 private fun SettingsArchiveRow(
-    index: String,
     symbolName: String,
     title: String,
     onClick: () -> Unit,
@@ -156,17 +146,10 @@ private fun SettingsArchiveRow(
             .height(54.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = index,
-            color = LabelTertiary,
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.width(24.dp),
-        )
         SfIcon(
             systemName = symbolName,
             contentDescription = null,
-            tint = LabelSecondary,
+            tint = SystemBlue,
             size = 19.dp,
         )
         Spacer(Modifier.width(12.dp))

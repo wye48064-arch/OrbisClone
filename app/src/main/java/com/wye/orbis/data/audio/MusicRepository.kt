@@ -1,6 +1,7 @@
 package com.wye.orbis.data.audio
 
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,78 +21,49 @@ internal suspend fun <T> aggregateMusicSources(
     else Result.success(successful.flatten())
 }
 
-/**
- * 音库仓库：所有远端数据都来自用户导入并启用的音源；
- * 没有启用音源时回落到 [PlaceholderMusic] 占位版式，并明确标记 usingPlaceholder。
- */
 class MusicRepository(
+    private val library: MusicLibraryStore,
     private val sourceStore: MusicSourceStore,
     private val client: OkHttpClient,
 ) {
     val lyrics = LyricRepository { track -> fetchLyricsRaw(track) }
 
     private suspend fun enabledSources(): List<MusicSourceConfig> =
-        sourceStore.snapshot().filter { it.enabled }
+        sourceStore.selected.first().let { choice ->
+            sourceStore.snapshot().filter { it.enabled && (choice.isEmpty() || it.id == choice) }
+        }
 
     private suspend fun configFor(sourceId: String?): MusicSourceConfig? {
         if (sourceId == null) return null
         return sourceStore.snapshot().firstOrNull { it.id == sourceId && it.enabled }
     }
 
-    private fun apiFor(config: MusicSourceConfig) = MusicSourceApi(config, client)
+    val account = MusicAccount()
+    private fun apiFor(config: MusicSourceConfig) = MusicSourceApi(config, client, account = account)
 
     suspend fun loadHome(): MusicHome {
+        val choice = sourceStore.selected.first()
+        val local = if (choice.isEmpty() || choice == LOCAL_MUSIC) localAlbums(library.localTracks.first()) else emptyList()
         val sources = enabledSources()
-        if (sources.isEmpty()) return PlaceholderMusic.home
-        val result = aggregateMusicSources(sources) { apiFor(it).playlists() }
-        val playlists = result.getOrNull().orEmpty().distinctBy { it.id }
-        if (playlists.isEmpty()) return PlaceholderMusic.home.copy(
-            message = result.exceptionOrNull()?.message ?: "已启用的音源暂未返回歌单",
-        )
+        val remote = if (sources.isEmpty()) emptyList() else
+            aggregateMusicSources(sources) { apiFor(it).playlists() }.getOrNull().orEmpty()
+        val playlists = (remote + local).distinctBy { it.id }
         val tracks = playlists.flatMap { it.tracks }.distinctBy { it.id }
-        val daily = tracks.take(6)
-        val fresh = tracks.drop(2).take(5).ifEmpty { tracks.takeLast(5) }
-        val charts = if (tracks.isEmpty()) emptyList() else listOf(
-            MusicChart(
-                id = "source-hot",
-                title = "热门榜",
-                subtitle = "已启用音源 · 歌单曲目热度",
-                entries = tracks.take(8).mapIndexed { i, t -> MusicChartEntry(i + 1, t, 0) },
-            ),
-            MusicChart(
-                id = "source-new",
-                title = "新歌榜",
-                subtitle = "已启用音源 · 歌单曲目",
-                entries = tracks.drop(2).take(8).mapIndexed { i, t -> MusicChartEntry(i + 1, t, 0) }.ifEmpty {
-                    tracks.take(6).mapIndexed { i, t -> MusicChartEntry(i + 1, t, 0) }
-                },
-            ),
-        )
-        return MusicHome(
-            playlists = playlists,
-            dailyTracks = daily,
-            newTracks = fresh,
-            charts = charts,
-            usingPlaceholder = false,
-        )
+        return MusicHome(playlists, tracks.take(6), tracks.drop(6).take(10), emptyList(), playlists.isEmpty())
     }
 
     suspend fun search(keyword: String): Result<List<MusicTrack>> {
         val q = keyword.trim()
         if (q.isEmpty()) return Result.success(emptyList())
+        val choice = sourceStore.selected.first()
+        val local = if (choice.isEmpty() || choice == LOCAL_MUSIC) library.localTracks.first().filter {
+            it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true)
+        } else emptyList()
         val enabled = enabledSources()
-        if (enabled.isEmpty()) {
-            val hits = PlaceholderMusic.allTracks.filter {
-                it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true) || it.album.contains(q, ignoreCase = true)
-            }
-            // 占位版式下点分类词时，用占位曲目撑出列表，避免看起来像搜索坏了
-            if (hits.isEmpty() && PlaceholderMusic.categories.any { it.name == q }) {
-                return Result.success(PlaceholderMusic.allTracks.take(6))
-            }
-            return Result.success(hits)
-        }
-        return aggregateMusicSources(enabled) { apiFor(it).search(q) }
-            .map { tracks -> tracks.distinctBy { it.id } }
+        if (enabled.isEmpty()) return Result.success(local)
+        val remote = aggregateMusicSources(enabled) { apiFor(it).search(q) }
+        if (remote.isFailure && local.isEmpty()) return remote
+        return Result.success((local + remote.getOrNull().orEmpty()).distinctBy { it.id })
     }
 
     suspend fun loadCollection(kind: String, id: String): MusicPlaylist? {
@@ -104,14 +76,18 @@ class MusicRepository(
                 coverUrl = hits.first().coverUrl, tracks = hits)
             if (kind == "artist") return null
         }
-        val placeholder = if (kind == "album") PlaceholderMusic.album(id) else PlaceholderMusic.playlist(id)
-        if (placeholder != null) return placeholder
+        if (id.startsWith("local:")) return localAlbums(library.localTracks.first()).find { it.id == id }
         val sourceId = id.substringBefore(':', missingDelimiterValue = "")
         val cfg = configFor(sourceId) ?: return null
         return withContext(Dispatchers.IO) { apiFor(cfg).playlists().getOrNull()?.firstOrNull { it.id == id } }
     }
 
     suspend fun resolvePlayUrl(track: MusicTrack, quality: String = track.quality): Result<String> {
+        if (track.sourceId == LOCAL_MUSIC) {
+            val saved = library.localTracks.first().firstOrNull { it.id == track.id }
+                ?: return Result.failure(IllegalArgumentException("本地文件未导入"))
+            return Result.success(saved.id.removePrefix("local:"))
+        }
         if (track.isPlaceholder) {
             return Result.failure(IllegalStateException("当前为占位示例歌曲，尚未导入可用音源，无法获取播放地址"))
         }

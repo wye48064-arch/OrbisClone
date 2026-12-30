@@ -84,7 +84,6 @@ import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.ui.GlasmioButton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -157,7 +156,7 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
     }
 
     // 进度轮询：拖动进度条时暂停外部位置覆盖
-    LaunchedEffect(track?.id) {
+    LaunchedEffect(track?.id, isPlaying, lyricsMode) {
         while (isActive) {
             val p = playback.player
             if (!isSeeking) positionMs = p.currentPosition.coerceAtLeast(0L)
@@ -168,7 +167,7 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                 fallback > 0L -> fallback
                 else -> 0L
             }
-            delay(150)
+            delay(if (!isPlaying) 400 else if (lyricsMode) 100 else 240)
         }
     }
 
@@ -232,7 +231,7 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (!lyricsMode) {
+                    if (!lyricsMode && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 610) {
                         Modifier.pointerInput(lyricsMode) {
                             detectVerticalDragGestures(
                                 onVerticalDrag = { change, amount ->
@@ -421,7 +420,6 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                 onClear = {
                     queueManager.clear()
                     queueOpen = false
-                    onDismiss()
                 },
             )
         }
@@ -470,20 +468,21 @@ private fun PlayerMainContent(
     val shownPosition = if (dragFraction != null) (dragFraction * durationMs).toLong() else positionMs
     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-    val coverSize = minOf(screenWidth * 0.82f, screenHeight * 0.40f)
+    val coverSize = minOf(screenWidth - 48.dp, (screenHeight - 386.dp).coerceAtLeast(132.dp), 480.dp)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .then(if (screenHeight < 610.dp) Modifier.verticalScroll(rememberScrollState()) else Modifier),
     ) {
         // 顶部：下滑关闭按钮
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AudioGlassIconButton(
+            PlainAudioIcon(
                 systemName = "chevron.down",
                 contentDescription = "收起播放页（可下滑关闭）",
                 onClick = onDismiss,
@@ -543,7 +542,7 @@ private fun PlayerMainContent(
                     modifier = Modifier.padding(top = 3.dp),
                 )
             }
-            AudioGlassIconButton(
+            PlainAudioIcon(
                 systemName = if (liked) "heart.fill" else "heart",
                 contentDescription = if (liked) "取消收藏" else "收藏",
                 onClick = onToggleLike,
@@ -551,7 +550,7 @@ private fun PlayerMainContent(
                 iconSize = 20.dp,
             )
             Box {
-                AudioGlassIconButton(
+                PlainAudioIcon(
                     systemName = "ellipsis",
                     contentDescription = "更多",
                     onClick = { onMoreOpenChange(true) },
@@ -565,32 +564,6 @@ private fun PlayerMainContent(
                         GlassMenuEntry("歌词") { onMoreOpenChange(false); onOpenLyrics() },
                         GlassMenuEntry("播放队列") { onMoreOpenChange(false); onOpenQueue() },
                     ) + extraEntries,
-                )
-            }
-        }
-
-        // 音质徽章 + 占位提示
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .border(1.dp, LabelPrimary.copy(alpha = 0.42f), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(track.quality.ifBlank { "默认音质" }, color = LabelPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-            }
-            if (track.album.isNotBlank()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = track.album,
-                    color = LabelSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -664,7 +637,7 @@ private fun PlayerMainContent(
                 size = 29.dp,
                 onClick = onPrevious,
             )
-            AudioGlassIconSlot(
+            PlainAudioSlot(
                 onClick = onTogglePlay,
                 buttonSize = 62.dp,
             ) {
@@ -675,7 +648,7 @@ private fun PlayerMainContent(
                         systemName = if (isPlaying) "pause.fill" else "play.fill",
                         contentDescription = if (isPlaying) "暂停" else "播放",
                         tint = LabelPrimary,
-                        size = 27.dp,
+                        size = 37.dp,
                     )
                 }
             }
@@ -731,7 +704,7 @@ private fun ControlIcon(
     size: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
 ) {
-    AudioGlassIconButton(
+    PlainAudioIcon(
         systemName = systemName,
         contentDescription = contentDescription,
         onClick = onClick,
@@ -749,7 +722,7 @@ private fun RepeatControl(
 ) {
     val tint = if (active) SystemBlue else LabelPrimary
     Box(contentAlignment = Alignment.Center) {
-        AudioGlassIconButton(
+        PlainAudioIcon(
             systemName = "repeat",
             contentDescription = "循环模式",
             onClick = onClick,
@@ -775,10 +748,8 @@ private fun BottomPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlasmioButton(
-        onClick = onClick,
-        modifier = modifier,
-    ) {
+    Row(modifier.height(44.dp).audioScaleClickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         SfIcon(systemName = symbolName, contentDescription = null, tint = LabelPrimary, size = 16.dp)
         Spacer(Modifier.width(7.dp))
         Text(label, color = LabelPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -877,7 +848,7 @@ private fun LyricsModeContent(
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            AudioGlassIconButton(
+            PlainAudioIcon(
                 systemName = "chevron.down",
                 contentDescription = "退出歌词模式",
                 onClick = onCloseLyrics,
@@ -900,14 +871,14 @@ private fun LyricsModeContent(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
                         start = 24.dp,
                         end = 24.dp,
-                        top = 120.dp,
-                        bottom = 180.dp,
+                        top = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .14f).dp,
+                        bottom = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .42f).dp,
                     ),
                 ) {
                     itemsIndexed(lines, key = { index, line -> "$index-${line.startMs}" }) { index, line ->
                         KaraokeLyricLine(
                             line = line,
-                            positionMs = lyricPosition,
+                            positionMs = if (index == currentIndex) lyricPosition else 0L,
                             active = index == currentIndex,
                             onClick = {
                                 followPausedUntil = 0L
@@ -956,7 +927,7 @@ private fun LyricsModeContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 ControlIcon("backward.end.fill", "上一首", LabelPrimary, 26.dp, onPrevious)
-                AudioGlassIconSlot(
+                PlainAudioSlot(
                     onClick = onTogglePlay,
                     buttonSize = 54.dp,
                 ) {

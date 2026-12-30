@@ -73,6 +73,7 @@ import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -226,18 +227,13 @@ fun Modifier.audioScaleClickable(enabled: Boolean = true, onClick: () -> Unit): 
 
 @Composable
 fun AudioPlaceholderCover(seed: Int, modifier: Modifier = Modifier) {
-    BoxWithConstraints(
-        modifier = modifier.background(SurfaceElevated),
-        contentAlignment = Alignment.Center,
-    ) {
-        val minSide = min(maxWidth.value, maxHeight.value)
-        val iconSize = (minSide * 0.32f).coerceIn(12f, 64f).dp
-        SfIcon(
-            systemName = "music.note",
-            contentDescription = null,
-            tint = LabelSecondary.copy(alpha = 0.55f),
-            size = iconSize,
-        )
+    androidx.compose.foundation.Canvas(modifier) {
+        val tint = seedAccent(seed)
+        drawRect(Brush.linearGradient(listOf(tint, Color(0xFF10182B))))
+        val radius = size.minDimension * .39f
+        drawCircle(Brush.sweepGradient(listOf(Color.Black, Color(0xFF485468), Color.Black, Color(0xFF35404A), Color.Black)), radius)
+        drawCircle(tint, radius * .35f)
+        drawCircle(Color.Black, radius * .06f)
     }
 }
 
@@ -281,7 +277,6 @@ fun AudioSectionHeader(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp)) {
-        com.wye.orbis.ui.components.OrbisCrosshairRule(modifier = Modifier.padding(bottom = 10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -296,11 +291,9 @@ fun AudioSectionHeader(
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = subtitle.uppercase(),
+                        text = subtitle,
                         color = LabelSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        letterSpacing = 0.5.sp,
+                        fontSize = 13.sp,
                         modifier = Modifier.padding(top = 3.dp),
                     )
                 }
@@ -506,7 +499,7 @@ fun AudioProgressBar(
 /* ------------------------------ 迷你播放条 ------------------------------ */
 
 /**
- * 全局迷你播放条：固定尺寸、不做内容重排；封面走 Coil 内存/磁盘缓存不闪；
+ * 全局迷你播放条：外层跟随底栏统一布局；封面走 Coil 内存/磁盘缓存不闪；
  * 仅在队列有当前歌曲且不在全屏播放页时展示。
  */
 @Composable
@@ -521,27 +514,21 @@ fun AudioMiniPlayer(
     val isLoading by playback.queueManager.isLoading.collectAsStateWithLifecycle()
     val current = track ?: return
 
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .clip(shape)
-            .background(SurfaceElevated.copy(alpha = 0.97f))
-            .border(1.dp, Separator, shape)
+    val shape = CircleShape
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth().height(46.dp).clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(0xFA3B3B40), Color(0xF919191D))))
+            .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.36f), Color.White.copy(.13f))), shape)
             .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(start = 9.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AudioCover(
-                coverUrl = current.coverUrl,
-                seed = seedFor(current.id),
-                modifier = Modifier.size(44.dp),
-                cornerRadius = 10.dp,
-            )
-            Spacer(Modifier.width(10.dp))
+            if (this@BoxWithConstraints.maxWidth >= 166.dp) {
+                AudioCover(current.coverUrl, seedFor(current.id), Modifier.size(32.dp), 8.dp)
+                Spacer(Modifier.width(8.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(
                     text = current.title,
@@ -560,10 +547,7 @@ fun AudioMiniPlayer(
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            AudioGlassIconSlot(
-                onClick = { playback.queueManager.togglePlayPause() },
-                buttonSize = 38.dp,
-            ) {
+            PlainAudioSlot({ playback.queueManager.togglePlayPause() }, 40.dp) {
                 if (isLoading) {
                     CircularProgressIndicator(Modifier.size(17.dp), color = LabelPrimary, strokeWidth = 2.dp)
                 } else {
@@ -575,7 +559,7 @@ fun AudioMiniPlayer(
                     )
                 }
             }
-            AudioGlassIconButton(
+            if (this@BoxWithConstraints.maxWidth >= 212.dp) PlainAudioIcon(
                 systemName = "forward.end.fill",
                 contentDescription = "下一首",
                 onClick = onNext,
@@ -585,7 +569,7 @@ fun AudioMiniPlayer(
             )
         }
         // 迷你进度条（由播放页轮询驱动，不在列表中引起重排）
-        val progress by produceState(initialValue = 0f, key1 = current.id) {
+        val progress = produceState(initialValue = 0f, key1 = current.id, key2 = isPlaying) {
             while (true) {
                 val p = playback.player
                 val dur = when {
@@ -594,15 +578,16 @@ fun AudioMiniPlayer(
                     else -> 0L
                 }
                 value = if (dur > 0) (p.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                if (!isPlaying) break
                 kotlinx.coroutines.delay(700)
             }
         }
         Box(
             Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(progress)
+                .fillMaxWidth()
                 .height(2.dp)
-                .background(SystemBlue.copy(alpha = 0.9f)),
+                .drawBehind { drawRect(SystemBlue, size = size.copy(width = size.width * progress.value)) },
         )
     }
 }
@@ -650,4 +635,15 @@ fun formatMillisClock(ms: Long): String {
     val m = totalSec / 60
     val s = totalSec % 60
     return String.format(Locale.US, "%d:%02d", m, s)
+}
+
+@Composable
+internal fun PlainAudioSlot(onClick: () -> Unit, buttonSize: Dp, content: @Composable BoxScope.() -> Unit) {
+    Box(Modifier.size(buttonSize).audioScaleClickable(onClick = onClick), contentAlignment = Alignment.Center, content = content)
+}
+
+@Composable
+internal fun PlainAudioIcon(systemName: String, contentDescription: String, onClick: () -> Unit,
+    tint: Color = Color.White, iconSize: Dp = 21.dp, buttonSize: Dp = 44.dp) {
+    PlainAudioSlot(onClick, buttonSize) { SfIcon(systemName, contentDescription, tint = tint, size = iconSize) }
 }

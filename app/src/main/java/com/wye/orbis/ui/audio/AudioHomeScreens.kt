@@ -51,7 +51,7 @@ import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.audio.MusicChartEntry
 import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicTrack
-import com.wye.orbis.data.audio.PlaceholderMusic
+
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.components.liquid.orbisBarScroll
 import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
@@ -82,51 +82,8 @@ private fun AudioScrollColumn(
 }
 
 @Composable
-private fun PlaceholderNotice(
-    text: String,
-    actionText: String? = null,
-    onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceElevated)
-            .border(1.dp, Separator, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SfIcon(systemName = "music.note", contentDescription = null, tint = SystemBlue, size = 17.dp)
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = text,
-            color = LabelSecondary,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            modifier = Modifier.weight(1f),
-        )
-        if (actionText != null && onAction != null) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = actionText,
-                color = SystemBlue,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            )
-        }
-    }
-}
-
-/* ------------------------------ 推荐页 ------------------------------ */
-
-@Composable
 fun RecommendedPage(
+    addLocal: () -> Unit,
     barLink: OrbisBarScrollLink,
     vm: AudioViewModel,
     onOpenSources: () -> Unit,
@@ -141,13 +98,25 @@ fun RecommendedPage(
     AudioScrollColumn(barLink) {
         Spacer(Modifier.height(4.dp))
         if (home.usingPlaceholder) {
-            val notice = when {
-                enabledCount == 0 -> "导入音源后，在这里查看你的歌单和新歌。"
-                else -> home.message ?: "音源暂未返回数据，已切换为占位示例版式"
+            Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 80.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (loading) {
+                    CircularProgressIndicator(color = SystemBlue)
+                } else {
+                    SfIcon("music.note", null, tint = SystemBlue, size = 48.dp)
+                    Text(if (enabledCount == 0) "添加你的音乐" else "暂无推荐",
+                        Modifier.padding(top = 18.dp), color = LabelPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text(if (enabledCount == 0) "从设备选择歌曲，或添加已授权的音源" else "当前音源暂未返回歌单",
+                        Modifier.padding(vertical = 12.dp), color = LabelSecondary, fontSize = 14.sp)
+                    io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = addLocal) {
+                        Text("添加本地音乐", color = LabelPrimary, fontSize = 16.sp)
+                    }
+                    Text("管理音源", Modifier.clickable(onClick = onOpenSources).padding(14.dp), color = SystemBlue, fontSize = 15.sp)
+                }
             }
-            PlaceholderNotice(text = notice, actionText = "导入音源", onAction = onOpenSources)
-            Spacer(Modifier.height(8.dp))
-        } else if (loading) {
+            return@AudioScrollColumn
+        }
+        if (loading) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -161,8 +130,7 @@ fun RecommendedPage(
         // 歌单横滑
         Column(Modifier.padding(horizontal = 20.dp)) {
             AudioSectionHeader(
-                title = "热门歌单",
-                subtitle = if (home.usingPlaceholder) "占位示例 · 导入音源后替换" else "来自已启用的音源",
+                title = "专辑与歌单",
                 modifier = Modifier.padding(bottom = 0.dp),
             )
         }
@@ -174,19 +142,15 @@ fun RecommendedPage(
                 AudioPlaylistCard(
                     playlist = playlist,
                     onClick = { onOpenCollection("playlist", playlist.id) },
-                    modifier = Modifier.width(148.dp),
+                    modifier = Modifier.width(202.dp),
                 )
             }
         }
 
-        // 每日推荐（无账号：热门数据，不编造个性化）
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            AudioSectionHeader(
-                title = "每日推荐",
-                subtitle = if (home.usingPlaceholder) "热门数据 · 占位示例" else "热门数据 · 未接入账号不做个性化",
-            )
-        }
         val daily = home.dailyTracks
+        if (daily.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) {
+            AudioSectionHeader(title = "精选歌曲")
+        }
         daily.forEachIndexed { index, track ->
             AudioTrackRow(
                 track = track,
@@ -194,11 +158,10 @@ fun RecommendedPage(
             )
         }
 
-        // 新歌速递
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            AudioSectionHeader(title = "新歌速递", subtitle = if (home.usingPlaceholder) "占位示例" else "音源近期曲目")
-        }
         val fresh = home.newTracks
+        if (fresh.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) {
+            AudioSectionHeader(title = "更多歌曲")
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -211,28 +174,6 @@ fun RecommendedPage(
             }
         }
 
-        // 榜单分区
-        val charts = home.charts
-        charts.forEach { chart ->
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                AudioSectionHeader(
-                    title = chart.title,
-                    subtitle = chart.subtitle,
-                    actionText = "播放全部",
-                    onAction = {
-                        val tracks = chart.entries.map { it.track }
-                        if (tracks.isNotEmpty()) onPlay(tracks, 0)
-                    },
-                )
-            }
-            val chartTracks = chart.entries.map { it.track }
-            chart.entries.forEachIndexed { index, entry ->
-                ChartEntryRow(
-                    entry = entry,
-                    onClick = { onPlay(chartTracks, index) },
-                )
-            }
-        }
     }
 }
 
@@ -270,84 +211,15 @@ private fun CompactTrackCard(
 }
 
 @Composable
-private fun ChartEntryRow(
-    entry: MusicChartEntry,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .audioScaleClickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = entry.rank.toString(),
-            color = if (entry.rank <= 3) LabelPrimary else LabelSecondary,
-            fontSize = 17.sp,
-            fontWeight = if (entry.rank <= 3) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.width(26.dp),
-        )
-        AudioCover(
-            coverUrl = entry.track.coverUrl,
-            seed = seedFor(entry.track.id),
-            modifier = Modifier.size(44.dp),
-            cornerRadius = 8.dp,
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = entry.track.title,
-                color = LabelPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = entry.track.artist,
-                color = LabelSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            when {
-                entry.change > 0 -> {
-                    SfIcon(systemName = "chevron.up", contentDescription = "上升", tint = SystemBlue, size = 11.dp)
-                    Text("${entry.change}", color = SystemBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                entry.change < 0 -> {
-                    SfIcon(systemName = "chevron.down", contentDescription = "下降", tint = LabelSecondary, size = 11.dp)
-                    Text("${abs(entry.change)}", color = LabelSecondary, fontSize = 12.sp)
-                }
-                else -> Text("—", color = LabelSecondary, fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-/* ------------------------------ 探索页 ------------------------------ */
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 fun ExplorePage(
+    onOpenCollection: (String, String) -> Unit,
     barLink: OrbisBarScrollLink,
     vm: AudioViewModel,
     onPlay: (List<MusicTrack>, Int) -> Unit,
 ) {
     val state by vm.explore.collectAsStateWithLifecycle()
     val home by vm.home.collectAsStateWithLifecycle()
-    val sources by vm.sources.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
-    val enabled = sources.any { it.enabled }
-    var selectedChartId by remember(home.charts) { mutableStateOf(home.charts.firstOrNull()?.id) }
-    val charts = if (home.usingPlaceholder) PlaceholderMusic.charts else home.charts.ifEmpty { PlaceholderMusic.charts }
-    val selectedChart = charts.firstOrNull { it.id == selectedChartId } ?: charts.firstOrNull()
-
     AudioScrollColumn(barLink) {
         // 搜索框
         Row(
@@ -392,95 +264,29 @@ fun ExplorePage(
         }
 
         if (state.query.isBlank()) {
-            if (!enabled) {
-                PlaceholderNotice(
-                    text = "未导入音源：热门词、榜单与分类为占位数据，导入音源后可搜索真实曲库",
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                AudioSectionHeader(title = "热门搜索", subtitle = if (enabled) "热门搜索词" else "占位示例")
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PlaceholderMusic.hotKeywords.forEach { word ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(LabelPrimary.copy(alpha = 0.08f))
-                            .clickable { vm.onQueryChange(word) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(word, color = LabelPrimary, fontSize = 13.sp)
-                    }
-                }
-            }
-
-            // 排行榜：名次 + 涨幅
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                AudioSectionHeader(title = "排行榜", subtitle = if (enabled) "名次与涨幅" else "占位示例数据")
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                charts.forEach { chart ->
-                    val active = chart.id == selectedChart?.id
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (active) SystemBlue else LabelPrimary.copy(alpha = 0.08f))
-                            .clickable { selectedChartId = chart.id }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = chart.title,
-                            color = if (active) LabelPrimary else LabelSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            selectedChart?.let { chart ->
-                val tracks = chart.entries.map { it.track }
-                chart.entries.forEachIndexed { index, entry ->
-                    ChartEntryRow(entry = entry, onClick = { onPlay(tracks, index) })
-                }
-            }
-
-            // 分类
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                AudioSectionHeader(title = "分类", subtitle = "按风格浏览")
-            }
-            PlaceholderMusic.categories.chunked(2).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    rowItems.forEach { cat ->
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(58.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(SurfaceElevated)
-                                .audioScaleClickable { vm.onQueryChange(cat.name) }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SfIcon(systemName = cat.symbolName, contentDescription = null, tint = SystemBlue, size = 19.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(cat.name, color = LabelPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            val tracks = remember(home) { home.playlists.flatMap { it.tracks }.distinctBy { it.id } }
+            val artists = remember(tracks) { tracks.map { it.artist }.filter { it.isNotBlank() }.distinct().take(12) }
+            if (artists.isNotEmpty()) {
+                Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "艺人") }
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(artists) { _, artist ->
+                        io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = { onOpenCollection("artist", artist) }) {
+                            Text(artist, color = LabelPrimary, fontSize = 15.sp)
                         }
                     }
-                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+            if (home.playlists.isEmpty()) {
+                Text("在左上角选择音源或添加本地音乐", Modifier.padding(20.dp), color = LabelSecondary, fontSize = 15.sp)
+            } else {
+                Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "浏览专辑与歌单") }
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(home.playlists, key = { _, album -> album.id }) { _, album ->
+                        AudioPlaylistCard(album, { onOpenCollection("playlist", album.id) }, Modifier.width(170.dp))
+                    }
+                }
+                Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "随心听") }
+                tracks.take(10).forEachIndexed { i, song -> AudioTrackRow(song, onClick = { onPlay(tracks, i) }) }
             }
         } else {
             // 搜索结果
@@ -490,7 +296,7 @@ fun ExplorePage(
                     subtitle = when {
                         state.searching -> "搜索中…"
                         state.error != null -> state.error
-                        state.results != null -> "${state.results!!.size} 首歌曲" + if (!enabled) " · 占位数据" else ""
+                        state.results != null -> "${state.results!!.size} 首歌曲"
                         else -> null
                     },
                 )
@@ -594,11 +400,11 @@ fun LibraryPage(
             )
         }
 
+        if (playlists.isEmpty()) return@AudioScrollColumn
         // 歌单两列网格
         Column(Modifier.padding(horizontal = 20.dp)) {
             AudioSectionHeader(
-                title = "歌单",
-                subtitle = if (enabledCount == 0) "占位示例 · 导入音源后显示真实歌单" else "来自已启用的音源",
+                title = "我的专辑与歌单",
             )
         }
         playlists.chunked(2).forEach { rowItems ->

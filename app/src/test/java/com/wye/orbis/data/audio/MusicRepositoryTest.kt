@@ -25,6 +25,27 @@ class MusicRepositoryTest {
         assertEquals(listOf("s3"), result.getOrThrow())
     }
 
+    @Test fun localAlbumsKeepStableKeysAndAudioOrder() {
+        val tracks = listOf("a", "b", "c").map { MusicTrack(it, it, "歌手", if (it == "c") "" else "专辑") }
+        val albums = localAlbums(tracks)
+        assertEquals(2, albums.size)
+        assertEquals(tracks.take(2), albums.first().tracks)
+        assertEquals(albums.first().id, localAlbums(tracks.reversed()).last().id)
+        assertEquals("本地音乐", albums.last().title)
+    }
+
+    @Test fun oauthOnlyAcceptsTheSameSecureOrigin() {
+        val source = """{
+            "name":"测试","version":"1","baseUrl":"https://audio.example",
+            "endpoints":{"search":"/search","playlists":"/list","playUrl":"/play","lyrics":"/lyrics"},
+            "oauth":{"clientId":"public","authorize":"https://audio.example/login","token":"https://audio.example/token"}
+        }"""
+        assertNotNull(MusicSourceParser.parse(source).getOrThrow().oauth)
+        for (invalid in listOf("http://audio.example/token", "https://other.example/token", "https://audio.example:8443/token")) {
+            assertTrue(MusicSourceParser.parse(source.replace("https://audio.example/token", invalid)).isFailure)
+        }
+    }
+
     @Test fun allFailuresAreNotEmptySuccess() = runBlocking {
         val result = aggregateMusicSources<String>(sources) { Result.failure(IllegalStateException("offline")) }
         assertTrue(result.isFailure)

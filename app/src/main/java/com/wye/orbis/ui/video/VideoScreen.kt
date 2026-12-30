@@ -194,6 +194,7 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
     private val _uiState = MutableStateFlow(VideoHomeUiState())
     val uiState: StateFlow<VideoHomeUiState> = _uiState.asStateFlow()
     private var enrichJob: Job? = null
+    private var refreshJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -240,7 +241,8 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun load() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
             val srcState = container.videoSourceStore.snapshot()
             val selected = srcState.selected
@@ -398,13 +400,7 @@ fun VideoScreen(
     val screenHeight = configuration.screenHeightDp.dp
     val heroHeight: Dp = screenHeight * 0.55f
 
-    DisposableEffect(barLink, listState) {
-        barLink.activeScrollState = listState
-        onDispose {
-            if (barLink.activeScrollState === listState) barLink.activeScrollState = null
-        }
-    }
-    val nestedConnection = barLink.barState?.nestedScrollConnection
+
 
     // Hero 轮播状态提升到页面：背景层视差、氛围色插值、自动翻页共享同一个 PagerState
     val heroPagerState = rememberPagerState(pageCount = { state.heroes.size })
@@ -426,10 +422,13 @@ fun VideoScreen(
 
     // 所有 Hero 页的主色（按 媒体:tmdbId 缓存）；滑动时按页面进度在相邻两页主色间实时线性插值，
     // 拖到一半正好是两页中间色，松手吸附过程中颜色随分页进度连续过渡
-    val heroAmbientByKey = remember { mutableStateMapOf<String, Color>() }
-    LaunchedEffect(state.heroes, state.imageBase, pageResumed, heroInView) {
+    val heroAmbientByKey = remember(state.imageBase) { mutableStateMapOf<String, Color>() }
+    LaunchedEffect(state.heroes, state.imageBase, pageResumed, heroInView, heroPagerState.settledPage) {
         if (!pageResumed || !heroInView) return@LaunchedEffect
-        val pending = state.heroes.map { hero ->
+        val count = state.heroes.size
+        if (count == 0) return@LaunchedEffect
+        val pending = listOf(0, 1, -1).map { state.heroes[Math.floorMod(heroPagerState.settledPage + it, count)] }
+            .distinctBy { heroAmbientKey(it) }.filterNot { heroAmbientKey(it) in heroAmbientByKey }.map { hero ->
             val key = heroAmbientKey(hero)
             key to async {
                 val url = imageUrl(state.imageBase, "w300", hero.brief.backdropPath ?: hero.brief.posterPath)
@@ -464,9 +463,7 @@ fun VideoScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(
-                                    if (nestedConnection != null) Modifier.nestedScroll(nestedConnection) else Modifier,
-                                ),
+                                .nestedScroll(barLink),
                         ) {
                             item(key = "hero") {
                                 HeroCarousel(
@@ -871,8 +868,10 @@ private fun HeroCarousel(
                 (current - 1 + count) % count,
             ).distinct()
         }
+        // 可见图由当前页加载。停稳后才预取相邻图，快速滑过时不重复发请求。
+        kotlinx.coroutines.delay(240)
         val loader = context.imageLoader
-        indices.forEach { idx ->
+        indices.filter { it != current }.forEach { idx ->
             val hero = heroes[idx]
             val posterOnly = hero.brief.sourceId != VideoSourceIds.TMDB &&
                 hero.brief.backdropPath.isNullOrBlank()

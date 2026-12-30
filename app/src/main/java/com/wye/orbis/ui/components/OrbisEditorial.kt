@@ -41,7 +41,8 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.Separator
-import com.wye.orbis.ui.theme.SignalVermilion
+import com.wye.orbis.ui.theme.SystemBlue
+import io.github.neoruaa.glasmio.icons.SfIcon
 
 /**
  * 官网同款极细 4 列背景参考线（纯 Canvas 1px 直线绘制，零模糊开销，vivo V2183A 流畅）。
@@ -95,7 +96,7 @@ fun OrbisCrosshairRule(
 /** 朱红状态小圆点（可替换为首页系统蓝） */
 @Composable
 fun OrbisSignalDot(
-    color: Color = SignalVermilion,
+    color: Color = SystemBlue,
     size: Dp = 6.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -115,7 +116,7 @@ fun OrbisMetaTag(
     text: String,
     modifier: Modifier = Modifier,
     showDot: Boolean = false,
-    dotColor: Color = SignalVermilion,
+    dotColor: Color = SystemBlue,
     textColor: Color = LabelSecondary,
 ) {
     Row(
@@ -127,10 +128,10 @@ fun OrbisMetaTag(
             OrbisSignalDot(color = dotColor, size = 5.dp)
         }
         Text(
-            text = text.uppercase(),
+            text = text,
             color = textColor,
             fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = FontFamily.Default,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.7.sp,
             maxLines = 1,
@@ -139,12 +140,7 @@ fun OrbisMetaTag(
     }
 }
 
-/**
- * 官网同款筛选胶囊按钮：
- * - 未选中：透明底 + 1px `--rule` 描边 + 次级文字
- * - 选中：反转实心 `--ink` 底 + `--paper` 深色文字（可选朱红小圆点）
- * - 按压缩放 0.97f，过渡 180ms（与官网 style.css 一致）
- */
+/** 用同一套蓝色选中态区分当前筛选项。 */
 @Composable
 fun OrbisEditorialPill(
     label: String,
@@ -166,12 +162,12 @@ fun OrbisEditorialPill(
                 scaleX = scale
                 scaleY = scale
             }
-            .height(32.dp)
+            .height(36.dp)
             .clip(CircleShape)
-            .background(if (selected) LabelPrimary else Color.Transparent)
+            .background(if (selected) SystemBlue.copy(alpha = 0.23f) else Color.White.copy(alpha = 0.065f))
             .border(
                 width = 1.dp,
-                color = if (selected) LabelPrimary else HairlineRule,
+                color = if (selected) SystemBlue.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.13f),
                 shape = CircleShape,
             )
             .clickable(
@@ -183,16 +179,24 @@ fun OrbisEditorialPill(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (accentDot && selected) {
-            OrbisSignalDot(color = SignalVermilion, size = 5.dp)
+            OrbisSignalDot(color = SystemBlue, size = 5.dp)
             Spacer(Modifier.width(6.dp))
         }
         Text(
             text = label,
-            color = if (selected) PureBlack else LabelSecondary,
-            fontSize = 12.sp,
+            color = if (selected) LabelPrimary else Color(0xFFBCBCC2),
+            fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             letterSpacing = 0.3.sp,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+fun BookHeart(selected: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        SfIcon(if (selected) "heart.fill" else "heart", if (selected) "取消收藏" else "收藏书籍",
+            tint = if (selected) SystemBlue else LabelSecondary, size = 19.dp)
     }
 }
