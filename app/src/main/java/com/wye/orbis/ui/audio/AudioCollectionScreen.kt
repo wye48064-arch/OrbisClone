@@ -45,6 +45,7 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SystemBlue
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.launch
 
@@ -79,25 +80,28 @@ fun AudioCollectionScreen(
     val accent = rememberAccentColor(collection?.coverUrl, seedFor(collection?.id ?: id))
     val label = if (kind == "album") "专辑" else "歌单"
 
-    Box(Modifier.fillMaxSize().background(PureBlack)) {
-        // 封面取色氛围：从顶部主色连续渐变到纯黑，中间不切层，避免出现横线断层
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to accent.copy(alpha = 0.66f),
-                        0.32f to accent.copy(alpha = 0.34f),
-                        0.62f to accent.copy(alpha = 0.10f),
-                        0.86f to PureBlack,
-                        1.0f to PureBlack,
+    GlasmioBackdropHost(
+        modifier = Modifier.fillMaxSize().background(PureBlack),
+        sampledContent = {
+            // 封面取色氛围：从顶部主色连续渐变到纯黑，中间不切层，避免出现横线断层
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to accent.copy(alpha = 0.66f),
+                            0.32f to accent.copy(alpha = 0.34f),
+                            0.62f to accent.copy(alpha = 0.10f),
+                            0.86f to PureBlack,
+                            1.0f to PureBlack,
+                        ),
                     ),
-                ),
-        )
-
+            )
+        },
+        overlayContent = {
         if (!loaded) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.5.dp)
+                CircularProgressIndicator(Modifier.size(28.dp), color = LabelPrimary, strokeWidth = 2.5.dp)
             }
         } else if (collection == null) {
             Column(
@@ -191,7 +195,8 @@ fun AudioCollectionScreen(
                 .statusBarsPadding()
                 .padding(start = 12.dp, top = 6.dp),
         )
-    }
+        }
+    )
 }
 
 @Composable
@@ -260,9 +265,9 @@ private fun CollectionHero(
                 .padding(horizontal = 28.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SfIcon(systemName = "play.fill", contentDescription = null, tint = Color.White, size = 15.dp)
+            SfIcon(systemName = "play.fill", contentDescription = null, tint = LabelPrimary, size = 15.dp)
             Spacer(Modifier.width(8.dp))
-            Text("播放", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("播放", color = LabelPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

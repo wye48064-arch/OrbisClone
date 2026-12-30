@@ -279,7 +279,7 @@ private fun FallbackFluidCanvas(
             val color = if (i == 1) lighter.copy(alpha = 0.55f) else accent.copy(alpha = 0.62f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(color, Color.Transparent),
+                    colors = listOf(color, PureBlack.copy(alpha = 0f)),
                     center = center,
                     radius = w * (0.72f + 0.06f * sin(t * 0.1f + i)),
                 ),

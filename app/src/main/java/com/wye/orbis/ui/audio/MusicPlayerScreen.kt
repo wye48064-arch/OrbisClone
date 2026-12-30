@@ -79,7 +79,9 @@ import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioButton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -189,24 +191,28 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
+                            .background(LabelPrimary.copy(alpha = 0.10f))
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 18.dp, vertical = 9.dp),
                     ) { Text("返回", color = LabelPrimary, fontSize = 14.sp) }
                 }
             }
-            return@Box
-        }
-
-        PlayerMeshBackground(
-            coverUrl = current.coverUrl,
-            seed = seedFor(current.id),
-            isPlaying = isPlaying,
-            modifier = Modifier.fillMaxSize(),
-        )
-        // 轻遮罩：保留流动背景纹理与色相，只压一点点亮度保证白字可读
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)))
-
+        } else {
+            GlasmioBackdropHost(
+                modifier = Modifier.fillMaxSize(),
+                sampledContent = {
+                    Box(Modifier.fillMaxSize().background(PureBlack)) {
+                        PlayerMeshBackground(
+                            coverUrl = current.coverUrl,
+                            seed = seedFor(current.id),
+                            isPlaying = isPlaying,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // 轻遮罩：保留流动背景纹理与色相，只压一点点亮度保证白字可读
+                        Box(Modifier.fillMaxSize().background(PureBlack.copy(alpha = 0.14f)))
+                    }
+                },
+                overlayContent = {
         // 非歌词模式：整页下滑关闭
         Box(
             modifier = Modifier
@@ -323,8 +329,11 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
                 )
             }
         }
+                },
+            )
+        }
 
-        if (queueOpen) {
+        if (queueOpen && track != null) {
             PlayerQueueSheet(
                 queue = queue,
                 currentIndex = currentIndex,
@@ -406,7 +415,7 @@ private fun PlayerMainContent(
             Spacer(Modifier.weight(1f))
             Text(
                 text = if (track.isPlaceholder) "占位示例" else "正在播放",
-                color = Color.White.copy(alpha = 0.72f),
+                color = LabelPrimary.copy(alpha = 0.72f),
                 fontSize = 12.sp,
             )
             Spacer(Modifier.width(8.dp))
@@ -458,24 +467,21 @@ private fun PlayerMainContent(
                     modifier = Modifier.padding(top = 3.dp),
                 )
             }
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onToggleLike),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(
-                    systemName = if (liked) "heart.fill" else "heart",
-                    contentDescription = if (liked) "取消收藏" else "收藏",
-                    tint = if (liked) SystemBlue else Color.White,
-                    size = 21.dp,
-                )
-            }
+            AudioGlassIconButton(
+                systemName = if (liked) "heart.fill" else "heart",
+                contentDescription = if (liked) "取消收藏" else "收藏",
+                onClick = onToggleLike,
+                tint = if (liked) SystemBlue else LabelPrimary,
+                iconSize = 20.dp,
+            )
             Box {
-                Box(
-                    modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onMoreOpenChange(true) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SfIcon(systemName = "ellipsis", contentDescription = "更多", tint = Color.White, size = 20.dp)
-                }
+                AudioGlassIconButton(
+                    systemName = "ellipsis",
+                    contentDescription = "更多",
+                    onClick = { onMoreOpenChange(true) },
+                    tint = LabelPrimary,
+                    iconSize = 20.dp,
+                )
                 DropdownMenu(
                     expanded = moreOpen,
                     onDismissRequest = { onMoreOpenChange(false) },
@@ -501,10 +507,10 @@ private fun PlayerMainContent(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(5.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(5.dp))
+                    .border(1.dp, LabelPrimary.copy(alpha = 0.42f), RoundedCornerShape(5.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                Text(track.quality.ifBlank { "SQ" }, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(track.quality.ifBlank { "SQ" }, color = LabelPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
             if (track.album.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
@@ -526,7 +532,7 @@ private fun PlayerMainContent(
                     .padding(horizontal = 22.dp)
                     .padding(top = 8.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(LabelPrimary.copy(alpha = 0.12f))
                     .clickable(onClick = onRetry)
                     .padding(horizontal = 11.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -553,8 +559,8 @@ private fun PlayerMainContent(
                 fraction = progress,
                 modifier = Modifier.fillMaxWidth(),
                 height = 6.dp,
-                trackColor = Color.White.copy(alpha = 0.26f),
-                fillColor = Color.White,
+                trackColor = LabelPrimary.copy(alpha = 0.26f),
+                fillColor = LabelPrimary,
                 onSeekStart = onSeekStart,
                 onSeek = onSeek,
                 onSeekEnd = onSeekEnd,
@@ -563,8 +569,8 @@ private fun PlayerMainContent(
                 modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(formatMillisClock(shownPosition), color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp)
-                Text(formatMillisClock(durationMs), color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp)
+                Text(formatMillisClock(shownPosition), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
+                Text(formatMillisClock(durationMs), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
             }
         }
 
@@ -577,32 +583,28 @@ private fun PlayerMainContent(
             ControlIcon(
                 systemName = "shuffle",
                 contentDescription = if (shuffle) "关闭随机播放" else "随机播放",
-                tint = if (shuffle) SystemBlue else Color.White,
+                tint = if (shuffle) SystemBlue else LabelPrimary,
                 size = 20.dp,
                 onClick = onToggleShuffle,
             )
             ControlIcon(
                 systemName = "backward.end.fill",
                 contentDescription = "上一首",
-                tint = Color.White,
+                tint = LabelPrimary,
                 size = 29.dp,
                 onClick = onPrevious,
             )
-            Box(
-                modifier = Modifier
-                    .size(62.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .audioScaleClickable(onClick = onTogglePlay),
-                contentAlignment = Alignment.Center,
+            AudioGlassIconSlot(
+                onClick = onTogglePlay,
+                buttonSize = 62.dp,
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(Modifier.size(24.dp), color = PureBlack, strokeWidth = 2.5.dp)
+                    CircularProgressIndicator(Modifier.size(24.dp), color = LabelPrimary, strokeWidth = 2.5.dp)
                 } else {
                     SfIcon(
                         systemName = if (isPlaying) "pause.fill" else "play.fill",
                         contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = PureBlack,
+                        tint = LabelPrimary,
                         size = 27.dp,
                     )
                 }
@@ -610,7 +612,7 @@ private fun PlayerMainContent(
             ControlIcon(
                 systemName = "forward.end.fill",
                 contentDescription = "下一首",
-                tint = Color.White,
+                tint = LabelPrimary,
                 size = 29.dp,
                 onClick = onNext,
             )
@@ -626,18 +628,18 @@ private fun PlayerMainContent(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 25.dp).padding(top = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SfIcon(systemName = "speaker.fill", contentDescription = "音量", tint = Color.White.copy(alpha = 0.65f), size = 12.dp)
+            SfIcon(systemName = "speaker.fill", contentDescription = "音量", tint = LabelPrimary.copy(alpha = 0.65f), size = 12.dp)
             Spacer(Modifier.width(9.dp))
             AudioProgressBar(
                 fraction = volume,
                 modifier = Modifier.weight(1f),
                 height = 4.dp,
-                trackColor = Color.White.copy(alpha = 0.22f),
-                fillColor = Color.White.copy(alpha = 0.86f),
+                trackColor = LabelPrimary.copy(alpha = 0.22f),
+                fillColor = LabelPrimary.copy(alpha = 0.86f),
                 onSeek = onVolume,
             )
             Spacer(Modifier.width(9.dp))
-            SfIcon(systemName = "speaker.wave.3.fill", contentDescription = null, tint = Color.White.copy(alpha = 0.65f), size = 15.dp)
+            SfIcon(systemName = "speaker.wave.3.fill", contentDescription = null, tint = LabelPrimary.copy(alpha = 0.65f), size = 15.dp)
         }
 
         // 底部：歌词 + 队列
@@ -659,12 +661,13 @@ private fun ControlIcon(
     size: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        SfIcon(systemName = systemName, contentDescription = contentDescription, tint = tint, size = size)
-    }
+    AudioGlassIconButton(
+        systemName = systemName,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        tint = tint,
+        iconSize = size,
+    )
 }
 
 /** 循环模式按钮：repeat 图标 + 单曲循环时右下角小 "1" 角标（避免依赖 repeat.1 图标是否存在） */
@@ -674,19 +677,22 @@ private fun RepeatControl(
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    val tint = if (active) SystemBlue else Color.White
-    Box(
-        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        SfIcon(systemName = "repeat", contentDescription = "循环模式", tint = tint, size = 20.dp)
+    val tint = if (active) SystemBlue else LabelPrimary
+    Box(contentAlignment = Alignment.Center) {
+        AudioGlassIconButton(
+            systemName = "repeat",
+            contentDescription = "循环模式",
+            onClick = onClick,
+            tint = tint,
+            iconSize = 20.dp,
+        )
         if (repeatOne) {
             Text(
                 text = "1",
                 color = tint,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 9.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 10.dp),
             )
         }
     }
@@ -699,20 +705,13 @@ private fun BottomPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    Row(
-        modifier = modifier
-            .height(44.dp)
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.10f))
-            .border(1.dp, Color.White.copy(alpha = 0.15f), shape)
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    GlasmioButton(
+        onClick = onClick,
+        modifier = modifier,
     ) {
-        SfIcon(systemName = symbolName, contentDescription = null, tint = Color.White, size = 16.dp)
+        SfIcon(systemName = symbolName, contentDescription = null, tint = LabelPrimary, size = 16.dp)
         Spacer(Modifier.width(7.dp))
-        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = LabelPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -818,10 +817,10 @@ private fun LyricsModeContent(
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
             when {
                 lyrics == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.5.dp)
+                    CircularProgressIndicator(Modifier.size(24.dp), color = LabelPrimary, strokeWidth = 2.5.dp)
                 }
                 lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无歌词", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
+                    Text("暂无歌词", color = LabelPrimary.copy(alpha = 0.6f), fontSize = 15.sp)
                 }
                 else -> LazyColumn(
                     state = listState,
@@ -871,8 +870,8 @@ private fun LyricsModeContent(
                 fraction = progress,
                 modifier = Modifier.fillMaxWidth(),
                 height = 5.dp,
-                trackColor = Color.White.copy(alpha = 0.25f),
-                fillColor = Color.White,
+                trackColor = LabelPrimary.copy(alpha = 0.25f),
+                fillColor = LabelPrimary,
                 onSeek = { f ->
                     onWake()
                     if (durationMs > 0L) onSeekTo((f * durationMs).toLong())
@@ -884,28 +883,24 @@ private fun LyricsModeContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                ControlIcon("backward.end.fill", "上一首", Color.White, 26.dp, onPrevious)
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .audioScaleClickable(onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center,
+                ControlIcon("backward.end.fill", "上一首", LabelPrimary, 26.dp, onPrevious)
+                AudioGlassIconSlot(
+                    onClick = onTogglePlay,
+                    buttonSize = 54.dp,
                 ) {
                     if (isLoading) {
-                        CircularProgressIndicator(Modifier.size(21.dp), color = PureBlack, strokeWidth = 2.3.dp)
+                        CircularProgressIndicator(Modifier.size(21.dp), color = LabelPrimary, strokeWidth = 2.3.dp)
                     } else {
                         SfIcon(
                             systemName = if (isPlaying) "pause.fill" else "play.fill",
                             contentDescription = if (isPlaying) "暂停" else "播放",
-                            tint = PureBlack,
+                            tint = LabelPrimary,
                             size = 23.dp,
                         )
                     }
                 }
-                ControlIcon("forward.end.fill", "下一首", Color.White, 26.dp, onNext)
-                ControlIcon("list.bullet", "播放队列", Color.White, 19.dp, onOpenQueue)
+                ControlIcon("forward.end.fill", "下一首", LabelPrimary, 26.dp, onNext)
+                ControlIcon("list.bullet", "播放队列", LabelPrimary, 19.dp, onOpenQueue)
             }
         }
     }
@@ -941,13 +936,13 @@ private fun KaraokeLyricLine(
         Box(Modifier.fillMaxWidth()) {
             Text(
                 text = line.text,
-                style = baseStyle.copy(color = Color.White.copy(alpha = if (active) 0.34f else 0.38f)),
+                style = baseStyle.copy(color = LabelPrimary.copy(alpha = if (active) 0.34f else 0.38f)),
                 modifier = Modifier.fillMaxWidth(),
             )
             if (active && reveal > 0f) {
                 Text(
                     text = line.text,
-                    style = baseStyle.copy(color = Color.White),
+                    style = baseStyle.copy(color = LabelPrimary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .drawWithContent {
@@ -961,7 +956,7 @@ private fun KaraokeLyricLine(
         if (!line.translation.isNullOrBlank()) {
             Text(
                 text = line.translation,
-                color = Color.White.copy(alpha = if (active) 0.78f else 0.40f),
+                color = LabelPrimary.copy(alpha = if (active) 0.78f else 0.40f),
                 fontSize = if (active) 14.sp else 13.sp,
                 lineHeight = 19.sp,
                 modifier = Modifier.padding(top = 6.dp),
@@ -1010,7 +1005,7 @@ private fun PlayerQueueSheet(
         containerColor = SurfaceElevated,
         dragHandle = {
             Box(
-                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f)),
+                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(LabelPrimary.copy(alpha = 0.3f)),
             )
         },
     ) {

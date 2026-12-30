@@ -57,6 +57,7 @@ import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
+import com.wye.orbis.ui.theme.SystemRed
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -164,7 +165,7 @@ fun AudioSourcesScreen(onBack: () -> Unit) {
                         .background(SurfaceElevated)
                         .border(
                             1.dp,
-                            if (bannerIsError) Color.White.copy(alpha = 0.28f) else SystemBlue.copy(alpha = 0.45f),
+                            if (bannerIsError) SystemRed.copy(alpha = 0.55f) else SystemBlue.copy(alpha = 0.45f),
                             RoundedCornerShape(12.dp),
                         )
                         .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -318,7 +319,7 @@ fun AudioSourcesScreen(onBack: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.07f))
+                            .background(SurfaceElevated)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         BasicTextField(
@@ -433,7 +434,7 @@ private fun ImportMethodRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = if (enabled) 0.07f else 0.03f))
+            .background(if (enabled) SurfaceElevated else SurfaceElevated.copy(alpha = 0.5f))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -484,11 +485,11 @@ private fun SourceRow(
                 checked = source.enabled,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
+                    checkedThumbColor = LabelPrimary,
                     checkedTrackColor = SystemBlue,
                     checkedBorderColor = SystemBlue,
                     uncheckedThumbColor = LabelSecondary,
-                    uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
+                    uncheckedTrackColor = LabelPrimary.copy(alpha = 0.12f),
                     uncheckedBorderColor = LabelSecondary.copy(alpha = 0.5f),
                 ),
             )

@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,6 +68,7 @@ import com.wye.orbis.playback.MusicPlayback
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.theme.Separator
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -163,11 +165,45 @@ fun AudioGlassIconButton(
     contentDescription: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = Color.White,
+    tint: Color = LabelPrimary,
     iconSize: Dp = 20.dp,
+    onLongClick: (() -> Unit)? = null,
+    buttonSize: Dp? = null,
 ) {
-    GlasmioIconButton(onClick = onClick, modifier = modifier) {
+    AudioGlassIconSlot(
+        onClick = onClick,
+        modifier = modifier,
+        onLongClick = onLongClick,
+        buttonSize = buttonSize,
+    ) {
         SfIcon(systemName = systemName, contentDescription = contentDescription, tint = tint, size = iconSize)
+    }
+}
+
+/** 与影库同款 Glasmio 液态玻璃图标钮，支持自定义内容（加载态 / 角标等）与按压缩放、折射动效 */
+@Composable
+fun AudioGlassIconSlot(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    buttonSize: Dp? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (buttonSize != null) {
+        GlasmioIconButton(
+            onClick = onClick,
+            modifier = modifier,
+            onLongClick = onLongClick,
+            size = buttonSize,
+            content = content,
+        )
+    } else {
+        GlasmioIconButton(
+            onClick = onClick,
+            modifier = modifier,
+            onLongClick = onLongClick,
+            content = content,
+        )
     }
 }
 
@@ -191,20 +227,17 @@ fun Modifier.audioScaleClickable(enabled: Boolean = true, onClick: () -> Unit): 
 @Composable
 fun AudioPlaceholderCover(seed: Int, modifier: Modifier = Modifier) {
     BoxWithConstraints(
-        modifier = modifier.background(Color(0xFF161618)),
+        modifier = modifier.background(SurfaceElevated),
         contentAlignment = Alignment.Center,
     ) {
         val minSide = min(maxWidth.value, maxHeight.value)
         val iconSize = (minSide * 0.32f).coerceIn(12f, 64f).dp
-        val noteColor = seedAccent(seed).copy(alpha = 0.55f).let { tint ->
-            Color(
-                red = tint.red * 0.55f + 0.35f,
-                green = tint.green * 0.55f + 0.35f,
-                blue = tint.blue * 0.55f + 0.35f,
-                alpha = 0.28f,
-            )
-        }
-        SfIcon(systemName = "music.note", contentDescription = null, tint = noteColor, size = iconSize)
+        SfIcon(
+            systemName = "music.note",
+            contentDescription = null,
+            tint = LabelSecondary.copy(alpha = 0.55f),
+            size = iconSize,
+        )
     }
 }
 
@@ -374,7 +407,7 @@ fun AudioPlaylistCard(
                     .background(PureBlack.copy(alpha = 0.55f))
                     .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
-                Text(text = "${playlist.trackCount} 首", color = Color.White.copy(alpha = 0.86f), fontSize = 10.sp)
+                Text(text = "${playlist.trackCount} 首", color = LabelPrimary.copy(alpha = 0.86f), fontSize = 10.sp)
             }
         }
         Text(
@@ -407,8 +440,8 @@ fun AudioProgressBar(
     fraction: Float,
     modifier: Modifier = Modifier,
     height: Dp = 6.dp,
-    trackColor: Color = Color.White.copy(alpha = 0.24f),
-    fillColor: Color = Color.White,
+    trackColor: Color = LabelPrimary.copy(alpha = 0.24f),
+    fillColor: Color = LabelPrimary,
     onSeekStart: (() -> Unit)? = null,
     onSeek: ((Float) -> Unit)? = null,
     onSeekEnd: (() -> Unit)? = null,
@@ -475,7 +508,7 @@ fun AudioMiniPlayer(
             .height(62.dp)
             .clip(shape)
             .background(SurfaceElevated.copy(alpha = 0.97f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .border(1.dp, Separator, shape)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -507,27 +540,29 @@ fun AudioMiniPlayer(
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).clickable { playback.queueManager.togglePlayPause() },
-                contentAlignment = Alignment.Center,
+            AudioGlassIconSlot(
+                onClick = { playback.queueManager.togglePlayPause() },
+                buttonSize = 38.dp,
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(Modifier.size(17.dp), color = Color.White, strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(17.dp), color = LabelPrimary, strokeWidth = 2.dp)
                 } else {
                     SfIcon(
                         systemName = if (isPlaying) "pause.fill" else "play.fill",
                         contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = Color.White,
+                        tint = LabelPrimary,
                         size = 19.dp,
                     )
                 }
             }
-            Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onNext),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(systemName = "forward.end.fill", contentDescription = "下一首", tint = Color.White, size = 16.dp)
-            }
+            AudioGlassIconButton(
+                systemName = "forward.end.fill",
+                contentDescription = "下一首",
+                onClick = onNext,
+                tint = LabelPrimary,
+                iconSize = 16.dp,
+                buttonSize = 38.dp,
+            )
         }
         // 迷你进度条（由播放页轮询驱动，不在列表中引起重排）
         val progress by produceState(initialValue = 0f, key1 = current.id) {

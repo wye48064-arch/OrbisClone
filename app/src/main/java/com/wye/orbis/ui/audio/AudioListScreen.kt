@@ -39,6 +39,7 @@ import com.wye.orbis.ui.components.OrbisTopBar
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.launch
@@ -98,7 +99,7 @@ fun AudioListScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF1C1C1E)),
+                        modifier = Modifier.size(64.dp).clip(CircleShape).background(SurfaceElevated),
                         contentAlignment = Alignment.Center,
                     ) {
                         SfIcon(

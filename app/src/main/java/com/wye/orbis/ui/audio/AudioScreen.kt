@@ -5,50 +5,31 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.audio.MusicTrack
 import com.wye.orbis.ui.components.OrbisGlassPage
-import com.wye.orbis.ui.components.OrbisIconButton
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
-import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.PureBlack
-import com.wye.orbis.ui.theme.SurfaceElevated
-import com.wye.orbis.ui.theme.SystemBlue
-import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.ui.GlasmioMenu
+import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 
 enum class AudioPage(val label: String, val symbolName: String) {
     Recommended("推荐", "music.note"),
@@ -105,8 +86,8 @@ fun AudioScreen(
                     onSelect = { page = it },
                     onLongPress = { page = page.next() },
                 )
-                OrbisIconButton(
-                    symbol = SfSymbol.Settings,
+                AudioGlassIconButton(
+                    systemName = "gearshape",
                     contentDescription = "设置",
                     onClick = onOpenSettings,
                     modifier = Modifier.padding(start = 4.dp),
@@ -140,7 +121,6 @@ fun AudioScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AudioPageSwitchButton(
     current: AudioPage,
@@ -148,57 +128,29 @@ private fun AudioPageSwitchButton(
     onLongPress: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { expanded = true },
-                    onLongClick = { onLongPress() },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            SfIcon(
+    GlasmioMenu(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        itemCount = AudioPage.entries.size,
+        anchor = { open ->
+            AudioGlassIconButton(
                 systemName = "arrow.up.arrow.down",
                 contentDescription = "切换页面（长按循环）",
-                tint = LabelPrimary,
-                size = 18.dp,
+                onClick = open,
+                onLongClick = onLongPress,
             )
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = SurfaceElevated,
-        ) {
-            AudioPage.entries.forEach { entry ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = entry.label + if (entry == current) " · 当前" else "",
-                            color = if (entry == current) SystemBlue else LabelPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = if (entry == current) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
-                    leadingIcon = {
-                        SfIcon(
-                            systemName = entry.symbolName,
-                            contentDescription = null,
-                            tint = if (entry == current) SystemBlue else LabelPrimary,
-                            size = 18.dp,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(entry)
-                    },
-                )
-            }
+        },
+    ) { backdrop, close ->
+        AudioPage.entries.forEach { entry ->
+            GlasmioMenuItem(
+                entry.label + if (entry == current) " · 当前" else "",
+                {
+                    close()
+                    onSelect(entry)
+                },
+                systemName = entry.symbolName,
+                backdrop = backdrop,
+            )
         }
     }
 }

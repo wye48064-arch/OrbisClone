@@ -59,6 +59,7 @@ import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.theme.Separator
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -94,7 +95,7 @@ private fun PlaceholderNotice(
             .padding(horizontal = 20.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(SurfaceElevated)
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+            .border(1.dp, Separator, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -411,7 +412,7 @@ fun ExplorePage(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .background(LabelPrimary.copy(alpha = 0.08f))
                             .clickable { vm.onQueryChange(word) }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
@@ -433,13 +434,13 @@ fun ExplorePage(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (active) SystemBlue else Color.White.copy(alpha = 0.08f))
+                            .background(if (active) SystemBlue else LabelPrimary.copy(alpha = 0.08f))
                             .clickable { selectedChartId = chart.id }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
                         Text(
                             text = chart.title,
-                            color = if (active) Color.White else LabelSecondary,
+                            color = if (active) LabelPrimary else LabelSecondary,
                             fontSize = 13.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         )
@@ -552,7 +553,7 @@ fun LibraryPage(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
+                modifier = Modifier.size(44.dp).clip(CircleShape).background(LabelPrimary.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
                 SfIcon(systemName = "person.fill", contentDescription = null, tint = LabelSecondary, size = 20.dp)
@@ -572,7 +573,7 @@ fun LibraryPage(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
+                    .background(LabelPrimary.copy(alpha = 0.10f))
                     .clickable { showLoginInfo = true }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
@@ -619,14 +620,14 @@ fun LibraryPage(
                 count = recents.size,
                 onClick = { onOpenList("recent") },
             )
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 14.dp))
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Separator).padding(horizontal = 14.dp))
             LibraryQuickRow(
                 symbolName = "arrow.down.circle",
                 title = "下载",
                 count = 0,
                 onClick = { onOpenList("downloads") },
             )
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.08f)))
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Separator))
             LibraryQuickRow(
                 symbolName = "heart",
                 title = "收藏",
