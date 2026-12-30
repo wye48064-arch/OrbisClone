@@ -28,8 +28,6 @@ object VideoPlayKernel {
 
 /** 播放页默认屏幕方向 */
 object VideoDefaultOrientation {
-    const val AUTO = "auto"
-    const val LANDSCAPE = "landscape"
     const val PORTRAIT = "portrait"
 }
 
@@ -51,8 +49,8 @@ data class VideoPlayerPrefs(
     val defaultSpeed: Float = 1f,
     val playKernel: String = VideoPlayKernel.SYSTEM,
     val autoFallbackKernel: Boolean = true,
-    /** 默认屏幕方向：auto 按视频比例 / landscape 横屏 / portrait 竖屏 */
-    val defaultOrientation: String = VideoDefaultOrientation.AUTO,
+    /** 仅允许手动全屏切横屏。旧版自动和横屏偏好不再控制入场方向。 */
+    val defaultOrientation: String = VideoDefaultOrientation.PORTRAIT,
     /** 调试开关：打开后不启动影视后台播放服务，仅用 ExoPlayer 播放 */
     val disableBackgroundService: Boolean = false,
 )
@@ -98,11 +96,7 @@ class VideoSettingsStore(private val context: Context) {
             defaultSpeed = (prefs[Keys.DEFAULT_SPEED] ?: 1f).coerceIn(0.5f, 3f),
             playKernel = prefs[Keys.PLAY_KERNEL]?.takeIf { it == VideoPlayKernel.EXTERNAL } ?: VideoPlayKernel.SYSTEM,
             autoFallbackKernel = prefs[Keys.AUTO_FALLBACK_KERNEL] ?: true,
-            defaultOrientation = when (prefs[Keys.DEFAULT_ORIENTATION]) {
-                VideoDefaultOrientation.LANDSCAPE -> VideoDefaultOrientation.LANDSCAPE
-                VideoDefaultOrientation.PORTRAIT -> VideoDefaultOrientation.PORTRAIT
-                else -> VideoDefaultOrientation.AUTO
-            },
+            defaultOrientation = VideoDefaultOrientation.PORTRAIT,
             disableBackgroundService = prefs[Keys.DISABLE_BACKGROUND_SERVICE] ?: false,
         )
     }

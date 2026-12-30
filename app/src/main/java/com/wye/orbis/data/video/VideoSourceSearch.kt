@@ -1,6 +1,8 @@
 package com.wye.orbis.data.video
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -24,30 +26,71 @@ fun normalizeVideoTitle(raw: String): String {
     return lower.replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
 }
 
-/**
- * 片名 + 年份匹配分：完全一致 100 分；包含关系 60 分以内（长度越接近越高）；
- * 年份一致 +30 加权，年份不一致 -8（不完全排除，保留同名翻拍等结果）；
- * 片名完全对不上返回 -1 直接过滤。
- */
+internal const val SOURCE_TIMEOUT_MS = 10_000L
+
+data class SourceSearchProgress(val round: Int, val completed: Int, val total: Int) {
+    val label: String get() = "第${round}轮 · 已搜 $completed/共 $total 个源"
+}
+
+private val subtitleSeparator = Regex("[:：—–|｜（(【\\[]|\\s+-\\s+|(?<=[一-龥])-(?=[一-龥])")
+private val punctuation = Regex("[\\s\\p{Z}\\p{P}\\p{S}]+")
+
+private val qualitySuffix = Regex(
+    """(?i)[\s\p{P}]*(?:4k|8k|720p|1080p|2160p|uhd|高清|蓝光|超清)[\s\p{P}]*$""",
+)
+
+internal fun coreVideoTitle(title: String): String {
+    val main = title.split(subtitleSeparator, limit = 2).first().replace(punctuation, "")
+    return main.ifBlank { title.replace(punctuation, "").ifBlank { title.trim() } }
+}
+
+// 允许少量错字、译名差异和站点附加字。限制长度，避免异常长的源站标题拖慢匹配。
+private fun titleSimilarity(a: String, b: String): Int {
+    val length = maxOf(a.length, b.length)
+    if (length > 128 || minOf(a.length, b.length) < 3) return 0
+    val distance = IntArray(b.length + 1) { it }
+    for (i in a.indices) {
+        var diagonal = distance[0]
+        distance[0] = i + 1
+        for (j in b.indices) {
+            val above = distance[j + 1]
+            distance[j + 1] = if (a[i] == b[j]) diagonal else 1 + minOf(diagonal, above, distance[j])
+            diagonal = above
+        }
+    }
+    return 100 - 100 * distance.last() / length
+}
+
+/** 两轮都拿完整片名打分，避免简化查询把同系列的其他影片排到最前。 */
 fun videoSourceMatchScore(queryTitle: String, queryYear: String, brief: VideoBrief): Int {
     val q = normalizeVideoTitle(queryTitle)
-    val t = normalizeVideoTitle(brief.title)
+    val rawTitle = normalizeVideoTitle(brief.title)
+    val cleaned = normalizeVideoTitle(brief.title.replace(qualitySuffix, ""))
+    val t = if (rawTitle == q || cleaned.isBlank()) rawTitle else cleaned
     if (q.isEmpty() || t.isEmpty()) return -1
-    val titleScore = when {
-        t == q -> 100
-        t.contains(q) || q.contains(t) -> 60 - kotlin.math.abs(t.length - q.length).coerceAtMost(25)
-        else -> return -1
+    val qy = queryYear.trim().take(4).toIntOrNull()
+    val by = brief.year.trim().take(4).toIntOrNull()
+    val sameYear = qy != null && qy == by
+    val differentYear = qy != null && by != null && qy != by
+    val core = normalizeVideoTitle(coreVideoTitle(queryTitle))
+    val score = when {
+        q == t -> 100
+        t == core && core.length >= 2 && !differentYear -> 65
+        minOf(t.length, q.length) < 2 -> return -1
+        // 同系列不同部数不能靠相似度命中。
+        q.filter(Char::isDigit) != t.filter(Char::isDigit) &&
+            t.removeSuffix(by?.toString().orEmpty()) != q &&
+            (q.any(Char::isDigit) || t.startsWith(q)) -> return -1
+        t.contains(q) && (!differentYear || t.length - q.length <= 2) ->
+            90 - (t.length - q.length).coerceAtMost(25)
+        q.contains(t) && t.length * 2 >= q.length && !differentYear -> 75
+        else -> titleSimilarity(q, t).takeIf { it >= 70 } ?: return -1
     }
-    var score = titleScore
-    val qy = queryYear.trim().take(4)
-    val by = brief.year.trim().take(4)
-    if (qy.isNotBlank() && by.isNotBlank()) {
-        score += if (qy == by) 30 else -8
-    } else if (qy.isNotBlank() && by.isBlank()) {
-        // 源站没填年份，不扣分也不加权
-        score += 0
+    return score + when {
+        sameYear -> 15
+        differentYear -> -20
+        else -> 0
     }
-    return score
 }
 
 /** 清晰度优先级：0 = HD/正片/高清优先，1 = 普通，2 = TC/抢先/枪版靠后 */
@@ -59,120 +102,80 @@ fun videoSourceClarityRank(remarks: String): Int {
     return 1
 }
 
-/** 资源候选排序：清晰度高优先，其次响应快，再按匹配分高；满足「最清晰 + 最快」 */
+/** 先选最像目标影片的候选，同分再优先高清、低延迟。 */
 fun sortVideoSourceRows(rows: List<VideoSourceSearchRow>): List<VideoSourceSearchRow> =
     rows.sortedWith(
-        compareBy<VideoSourceSearchRow> { videoSourceClarityRank(it.brief.remarks) }
-            .thenBy { it.latencyMs.coerceAtLeast(0L) }
-            .thenByDescending { it.matchScore },
+        compareByDescending<VideoSourceSearchRow> { it.matchScore }
+            .thenBy { videoSourceClarityRank(it.brief.remarks) }
+            .thenBy { it.latencyMs },
     )
 
-/** 在单个第三方源里搜片名：先完整片名，没命中再尝试去掉副标题/标点后的简化片名 */
-suspend fun searchBestInVideoSource(
+private suspend fun searchVideoSourceRow(
     repository: VideoCmsRepository,
     source: VideoSource,
     title: String,
     year: String,
-): VideoBrief? {
-    val queries = LinkedHashSet<String>()
-    val trimmed = title.trim()
-    if (trimmed.isNotEmpty()) queries.add(trimmed)
-    val simplified = title.replace(Regex("[\\s:：·\\-—–_/\\\\|（(\\[【].*$"), "").trim()
-    if (simplified.isNotEmpty() && simplified != trimmed) queries.add(simplified)
-    var best: VideoBrief? = null
-    var bestScore = Int.MIN_VALUE
-    for (query in queries) {
-        val items = repository.search(source, keyword = query, page = 1).items
-        var found = false
-        items.forEach { brief ->
-            val score = videoSourceMatchScore(title, year, brief)
-            if (score >= 0 && score > bestScore) {
-                bestScore = score
-                best = brief
-                found = true
-            }
-        }
-        if (found) break
-    }
-    return best
-}
-
-/** 单个源搜索（带 10 分钟缓存 + 5.2 秒超时 + 耗时统计），找不到/超时返回 null */
-suspend fun searchVideoSourceRow(
-    repository: VideoCmsRepository,
-    source: VideoSource,
-    title: String,
-    year: String,
+    keyword: String,
 ): VideoSourceSearchRow? {
-    val cacheKey = VideoSourceSearchCache.key(title, year, source)
-    val cached = VideoSourceSearchCache.get(cacheKey)
-    if (cached != null) {
-        val brief = cached.second ?: return null
-        return VideoSourceSearchRow(
-            sourceId = source.id,
-            sourceName = source.name,
-            brief = brief,
-            matchScore = videoSourceMatchScore(title, year, brief),
-            latencyMs = 0L,
-        )
-    }
-    val startedAt = System.currentTimeMillis()
-    var result: VideoBrief? = null
-    val completed = withTimeoutOrNull(5_200L) {
-        try {
-            result = searchBestInVideoSource(repository, source, title, year)
-            true
-        } catch (c: CancellationException) {
-            throw c
-        } catch (_: Throwable) {
-            false
+    val key = VideoSourceSearchCache.key(title, year, source)
+    val cached = VideoSourceSearchCache.get(key)
+    val start = System.nanoTime()
+    val best = cached ?: try {
+        withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+            repository.search(source, keyword).items
+                .map { it to videoSourceMatchScore(title, year, it) }
+                .filter { it.second >= 0 }
+                .maxWithOrNull(compareBy<Pair<VideoBrief, Int>> { it.second }
+                    .thenByDescending { videoSourceClarityRank(it.first.remarks) })?.first
         }
-    }
-    if (completed == true) {
-        VideoSourceSearchCache.put(cacheKey, result)
-    } else if (completed == null) {
-        return null
-    }
-    val brief = result ?: return null
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Exception) {
+        null
+    } ?: return null
+    if (cached == null) VideoSourceSearchCache.put(key, best)
     return VideoSourceSearchRow(
-        sourceId = source.id,
-        sourceName = source.name,
-        brief = brief,
-        matchScore = videoSourceMatchScore(title, year, brief),
-        latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L),
+        source.id, source.name, best, videoSourceMatchScore(title, year, best),
+        latencyMs = if (cached != null) 0L else ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1L),
     )
 }
 
-/**
- * 在所有已导入源中并发搜索：每搜到一个立即回调 onRow（先到先显示），
- * 全部结束后返回按清晰度 + 响应速度排序的完整列表。
- */
+/** 每轮收齐所有源的响应（包括空结果和超时），回调在调用方协程中串行执行。 */
 suspend fun searchAllVideoSources(
     repository: VideoCmsRepository,
     imported: List<VideoSource>,
     title: String,
     year: String,
-    onRow: ((VideoSourceSearchRow) -> Unit)? = null,
-): List<VideoSourceSearchRow> = coroutineScope {
-    val found = java.util.Collections.synchronizedList(mutableListOf<VideoSourceSearchRow>())
-    imported.forEach { source ->
-        launch {
-            val row = searchVideoSourceRow(repository, source, title, year)
-            if (row != null) {
-                found.add(row)
-                onRow?.invoke(row)
+    onProgress: (SourceSearchProgress) -> Unit = {},
+    onRow: (VideoSourceSearchRow) -> Unit = {},
+): List<VideoSourceSearchRow> {
+    if (imported.isEmpty() || title.isBlank()) return emptyList()
+    // 即使没有更短的关键词也重试一次，覆盖瞬时网络错误。
+    for ((index, keyword) in listOf(title.trim(), coreVideoTitle(title)).withIndex()) {
+        val rows = coroutineScope {
+            val results = Channel<VideoSourceSearchRow?>(imported.size)
+            onProgress(SourceSearchProgress(index + 1, 0, imported.size))
+            imported.forEach { source ->
+                launch(Dispatchers.Default) { results.send(searchVideoSourceRow(repository, source, title, year, keyword)) }
             }
+            val found = mutableListOf<VideoSourceSearchRow>()
+            repeat(imported.size) { i ->
+                results.receive()?.let { row ->
+                    found.add(row)
+                    onRow(row)
+                }
+                onProgress(SourceSearchProgress(index + 1, i + 1, imported.size))
+            }
+            found
         }
+        if (rows.isNotEmpty()) return sortVideoSourceRows(rows)
     }
-    found.toList()
+    return emptyList()
 }
 
-/**
- * TMDB / 资源来源搜索的内存缓存：同一部片重复进入详情时不再重复请求全部源；
- * 按「归一化片名 + 年份 + 源 id + 源接口」做 key，10 分钟内有效；无结果也会缓存，避免反复空搜。
- */
+/** 仅缓存命中。旧版空记录只存在于内存，升级重启后自然失效。 */
 object VideoSourceSearchCache {
-    private data class Entry(val result: VideoBrief?, val at: Long)
+    private data class Entry(val result: VideoBrief, val at: Long)
 
     private val cache = ConcurrentHashMap<String, Entry>()
     private const val TTL_MS = 10 * 60 * 1000L
@@ -180,17 +183,16 @@ object VideoSourceSearchCache {
     fun key(title: String, year: String, source: VideoSource): String =
         "${normalizeVideoTitle(title)}|${year.trim().take(4)}|${source.id}|${source.api}"
 
-    /** 返回 null 表示未命中/已过期；命中时 first 固定 true，second 为结果（可能为 null 表示搜过但无结果） */
-    fun get(key: String): Pair<Boolean, VideoBrief?>? {
+    fun get(key: String): VideoBrief? {
         val entry = cache[key] ?: return null
         if (System.currentTimeMillis() - entry.at > TTL_MS) {
             cache.remove(key, entry)
             return null
         }
-        return true to entry.result
+        return entry.result
     }
 
-    fun put(key: String, result: VideoBrief?) {
+    fun put(key: String, result: VideoBrief) {
         cache[key] = Entry(result = result, at = System.currentTimeMillis())
     }
 

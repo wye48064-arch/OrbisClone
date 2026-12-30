@@ -26,11 +26,11 @@ data class CmsHomeData(val heroes: List<HeroItem>, val sections: List<VideoSecti
  */
 class VideoCmsRepository(okHttpClient: OkHttpClient) {
     private val client: OkHttpClient = okHttpClient.newBuilder().build()
-    /** 详情页「资源来源」并发搜索专用：单源最多等 5 秒，超时直接跳过不拖累其他源 */
+    /** 详情页「资源来源」并发搜索专用：每轮单源最多等 10 秒，超时直接跳过不拖累其他源 */
     private val searchClient: OkHttpClient = okHttpClient.newBuilder()
-        .callTimeout(5, TimeUnit.SECONDS)
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(SOURCE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .connectTimeout(SOURCE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(SOURCE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
 
     suspend fun downloadSourceList(url: String): String? = VideoSourceImporter.download(client, url)
@@ -121,7 +121,7 @@ class VideoCmsRepository(okHttpClient: OkHttpClient) {
         keyword: String = "",
     ): CmsPage = fetchListInternal(source, categoryId, page, keyword, client)
 
-    /** 片名搜索（详情页资源来源用）：独立 5 秒超时客户端，不影响首页/列表请求 */
+    /** 片名搜索（详情页资源来源用）：独立 10 秒超时客户端，不影响首页/列表请求 */
     suspend fun search(source: VideoSource, keyword: String, page: Int = 1): CmsPage =
         fetchListInternal(source, "", page, keyword, searchClient)
 

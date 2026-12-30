@@ -92,7 +92,7 @@ import com.wye.orbis.data.video.VideoMetadata
 import com.wye.orbis.data.video.VideoMetadataEnricher
 import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.data.video.VideoSourcePreference
-import com.wye.orbis.data.video.VideoSourceSearchCache
+import com.wye.orbis.data.video.SourceSearchProgress
 import com.wye.orbis.data.video.VideoSourceSearchRow
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.episodeWatchedKey
@@ -104,7 +104,6 @@ import com.wye.orbis.data.video.showWatchedKey
 import com.wye.orbis.data.video.sortVideoSourceRows
 import com.wye.orbis.data.video.titleIdentityKey
 import com.wye.orbis.data.video.tmdbIdentityKey
-import com.wye.orbis.data.video.videoSourceMatchScore
 import com.wye.orbis.ui.components.GlassMenuEntry
 import com.wye.orbis.ui.components.GlassPopupMenu
 import com.wye.orbis.ui.theme.LabelPrimary
@@ -116,14 +115,12 @@ import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** 媒体信息卡一行（视频 / 音频轨道），只有接了播放源读到 Media3 轨道后才会有数据 */
 data class MediaTrackRow(val label: String, val value: String)
@@ -132,11 +129,6 @@ data class MediaTrackRow(val label: String, val value: String)
 data class MediaInfoCards(
     val video: List<MediaTrackRow> = emptyList(),
     val audio: List<MediaTrackRow> = emptyList(),
-)
-
-private data class SourceSearchOutcome(
-    val result: VideoBrief?,
-    val cacheable: Boolean,
 )
 
 data class VideoDetailUiState(
@@ -172,6 +164,7 @@ data class VideoDetailUiState(
     /** TMDB 详情页「资源来源」：已导入第三方源数量 / 搜索进度 / 搜到一个先显示一个的结果 */
     val importedSourcesCount: Int = 0,
     val sourceSearchRows: List<VideoSourceSearchRow> = emptyList(),
+    val sourceProgress: SourceSearchProgress? = null,
     val sourceSearchLoading: Boolean = false,
     val sourceSearchFinished: Boolean = false,
 )
@@ -370,14 +363,15 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
     }
 
     /**
-     * 「资源来源」：在所有已导入第三方源里并发搜索片名（+年份），单源 5 秒超时跳过；
+     * 「资源来源」：在所有已导入第三方源里并发搜索片名（+年份），每轮单源最多等 10 秒；
      * 每搜到一个立即更新列表（先显示先到的），结果按匹配分排序并写入内存缓存；
      * 当前片源自己的那一行始终保留（第三方详情页也能看到并切换到其他源）。
      */
-    private fun startSourceSearch(detail: VideoDetail, imported: List<VideoSource>) {
+    private fun startSourceSearch(detail: VideoDetail, imported: List<VideoSource>, forPlayback: Boolean = false) {
         val signature = imported.joinToString("|") { "${it.id}:${it.api}" } +
             "|${detail.title}|${detail.year}|${detail.sourceId}|${detail.vodId}"
-        if (signature == sourceSearchSignature) return
+        // 点播放时复用详情页正在进行的搜索，已结束的空搜索必须重新发起。
+        if (signature == sourceSearchSignature && (!forPlayback || sourceSearchJob?.isActive == true)) return
         sourceSearchSignature = signature
         sourceSearchJob?.cancel()
         val currentRow = if (detail.isCms) {
@@ -407,6 +401,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 importedSourcesCount = imported.size,
                 sourceSearchRows = listOfNotNull(currentRow),
                 sourceSearchLoading = imported.isNotEmpty(),
+                sourceProgress = null,
                 sourceSearchFinished = imported.isEmpty(),
             )
         }
@@ -414,7 +409,10 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
         val title = detail.title
         val year = detail.year
         sourceSearchJob = viewModelScope.launch {
-            val rows = searchAllVideoSources(container.videoCmsRepository, imported, title, year) { row ->
+            val rows = searchAllVideoSources(
+                container.videoCmsRepository, imported, title, year,
+                onProgress = { progress -> _uiState.update { it.copy(sourceProgress = progress) } },
+            ) { row ->
                 _uiState.update { st ->
                     val list = (st.sourceSearchRows.filterNot {
                         it.sourceId == row.sourceId && it.brief.vodId == row.brief.vodId
@@ -462,6 +460,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
         val source = container.videoSourceStore.snapshot().find(sourceId) ?: return false
         val cms = runCatching { container.videoCmsRepository.fetchDetail(source, vodId) }.getOrNull() ?: return false
         val cur = _uiState.value.detail ?: return false
+        if (cms.playLines.isEmpty()) return false
         val merged = mergeDetailWithSource(cur, cms)
         val seasons = merged.seasons.filter { it.seasonNumber >= 1 }.ifEmpty { merged.seasons }
         val stNow = _uiState.value
@@ -547,10 +546,10 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
 
     /**
      * 点播放：已选源直接播；TMDB 未选源时自动在所有已导入源里并发搜索（片名+年份），
-     * 按清晰度 + 响应速度选最佳并原地切源；全程显示「正在寻找最佳资源…」。
+     * 按匹配度、清晰度和响应速度选最佳并原地切源；全程显示「正在寻找最佳资源…」。
      */
     private fun fallbackCandidates(): List<VideoSourceSearchRow> =
-        sortVideoSourceRows(_uiState.value.sourceSearchRows.filter { it.matchScore >= 60 })
+        sortVideoSourceRows(_uiState.value.sourceSearchRows)
 
     fun requestPlay(fromStart: Boolean = false, onReady: (PlaybackRequest) -> Unit) {
         val s = _uiState.value
@@ -587,20 +586,10 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                     }
                 }
                 val searchDetail = _uiState.value.detail ?: detail
-                val rows = searchAllVideoSources(
-                    container.videoCmsRepository,
-                    imported,
-                    searchDetail.title,
-                    searchDetail.year,
-                ) { row ->
-                    _uiState.update { st ->
-                        val list = (st.sourceSearchRows.filterNot {
-                            it.sourceId == row.sourceId && it.brief.vodId == row.brief.vodId
-                        } + row).sortedWith(compareByDescending<VideoSourceSearchRow> { it.matchScore })
-                        st.copy(sourceSearchRows = list)
-                    }
-                }
-                val ranked = sortVideoSourceRows(rows)
+                startSourceSearch(searchDetail, imported, forPlayback = true)
+                // 导入列表若在搜索中更新，继续等新一轮完成。
+                while (sourceSearchJob?.isActive == true) sourceSearchJob?.join()
+                val ranked = sortVideoSourceRows(_uiState.value.sourceSearchRows)
                 var chosen: VideoSourceSearchRow? = null
                 for (row in ranked) {
                     if (switchToSourceInternal(row.sourceId, row.brief.vodId, row.sourceName, savePreference = false)) {
@@ -612,7 +601,11 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                     _uiState.update {
                         it.copy(
                             autoSourceSearching = false,
-                            autoSourceMessage = "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。",
+                            autoSourceMessage = if (ranked.isEmpty()) {
+                                "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。"
+                            } else {
+                                "已找到资源，但未能读取播放线路，请换源或重试。"
+                            },
                         )
                     }
                     return@launch
@@ -632,7 +625,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                     onReady(req)
                 } else {
                     _uiState.update {
-                        it.copy(autoSourceMessage = "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。")
+                        it.copy(autoSourceMessage = "当前资源没有可播放的剧集，请换源或重试。")
                     }
                 }
             } catch (c: CancellationException) {
@@ -641,7 +634,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 _uiState.update {
                     it.copy(
                         autoSourceSearching = false,
-                        autoSourceMessage = "已导入源中暂无此资源，可在详情页「资源来源」里换源或重新导入片源。",
+                        autoSourceMessage = "搜索或加载片源失败，请稍后重试。",
                     )
                 }
             }
@@ -1032,6 +1025,7 @@ fun VideoDetailScreen(
                             SourceResourcesSection(
                                 importedCount = state.importedSourcesCount,
                                 loading = state.sourceSearchLoading,
+                                progress = state.sourceProgress,
                                 finished = state.sourceSearchFinished,
                                 rows = state.sourceSearchRows,
                                 selectedSourceId = state.selectedSourceId,
@@ -1305,7 +1299,9 @@ private fun DetailInfo(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "正在寻找最佳资源…",
+                        text = if (state.sourceSearchLoading) {
+                            state.sourceProgress?.label ?: "正在寻找最佳资源…"
+                        } else "正在读取播放线路…",
                         color = PureBlack,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1829,6 +1825,7 @@ private fun CastSection(cast: List<VideoCast>, imageBase: String) {
 private fun SourceResourcesSection(
     importedCount: Int,
     loading: Boolean,
+    progress: SourceSearchProgress?,
     finished: Boolean,
     rows: List<VideoSourceSearchRow>,
     selectedSourceId: String,
@@ -1905,7 +1902,7 @@ private fun SourceResourcesSection(
                                 strokeWidth = 1.6.dp,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("正在搜索其他片源…", color = LabelSecondary, fontSize = 12.sp)
+                            Text(progress?.label ?: "正在搜索其他片源…", color = LabelSecondary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -1921,7 +1918,7 @@ private fun SourceResourcesSection(
                         strokeWidth = 1.8.dp,
                     )
                     Spacer(Modifier.width(9.dp))
-                    Text("正在搜索已导入的片源…", color = LabelSecondary, fontSize = 13.sp)
+                    Text(progress?.label ?: "正在搜索已导入的片源…", color = LabelSecondary, fontSize = 13.sp)
                 }
             }
             finished -> {

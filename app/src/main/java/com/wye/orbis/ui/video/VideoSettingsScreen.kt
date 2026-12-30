@@ -44,7 +44,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wye.orbis.OrbisApplication
-import com.wye.orbis.data.video.VideoDefaultOrientation
 import com.wye.orbis.data.video.VideoPlayKernel
 import com.wye.orbis.data.video.VideoPlayerPrefs
 import com.wye.orbis.data.video.VideoSourceConfig
@@ -108,15 +107,6 @@ class VideoSettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun onAutoNextChange(value: Boolean) = updatePlayerPrefs { it.copy(autoNext = value) }
     fun onRememberProgressChange(value: Boolean) = updatePlayerPrefs { it.copy(rememberProgress = value) }
     fun onDefaultResizeModeChange(value: Int) = updatePlayerPrefs { it.copy(defaultResizeMode = value.coerceIn(0, 2)) }
-    fun onDefaultOrientationChange(value: String) = updatePlayerPrefs {
-        it.copy(
-            defaultOrientation = when (value) {
-                VideoDefaultOrientation.LANDSCAPE -> VideoDefaultOrientation.LANDSCAPE
-                VideoDefaultOrientation.PORTRAIT -> VideoDefaultOrientation.PORTRAIT
-                else -> VideoDefaultOrientation.AUTO
-            },
-        )
-    }
     fun onSkipIntroSecChange(value: Int) = updatePlayerPrefs { it.copy(skipIntroSec = value) }
     fun onSkipOutroSecChange(value: Int) = updatePlayerPrefs { it.copy(skipOutroSec = value) }
     fun onDefaultSpeedChange(value: Float) = updatePlayerPrefs { it.copy(defaultSpeed = value) }
@@ -328,16 +318,13 @@ fun VideoSettingsScreen(onBack: () -> Unit, showDataSource: Boolean = true) {
                 selected = state.playerPrefs.defaultResizeMode,
                 onSelect = vm::onDefaultResizeModeChange,
             )
-            PlayerOptionRow(
-                label = "默认屏幕方向",
-                options = listOf(
-                    "自动（按视频比例）" to VideoDefaultOrientation.AUTO,
-                    "横屏" to VideoDefaultOrientation.LANDSCAPE,
-                    "竖屏" to VideoDefaultOrientation.PORTRAIT,
-                ),
-                selected = state.playerPrefs.defaultOrientation,
-                onSelect = vm::onDefaultOrientationChange,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("默认屏幕方向", color = LabelPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text("竖屏（点全屏切换横屏）", color = LabelSecondary, fontSize = 13.sp)
+            }
             PlayerOptionRow(
                 label = "默认播放速度",
                 options = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).map { speed ->
