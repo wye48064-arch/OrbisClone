@@ -7,17 +7,21 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Rational
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -31,10 +35,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -88,6 +90,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -125,6 +128,7 @@ import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.ResolvedPlaySource
 import com.wye.orbis.data.video.TvEpisode
+import com.wye.orbis.data.video.VideoDefaultOrientation
 import com.wye.orbis.data.video.VideoPlayerPrefs
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.watchedKeyFor
@@ -832,16 +836,16 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val portraitVideoHeight = configuration.screenWidthDp.dp * 9f / 16f
 
     var controlsVisible by remember { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }
     var locked by remember { mutableStateOf(false) }
-    var lockVisible by remember { mutableStateOf(true) }
-    var lockTick by remember { mutableIntStateOf(0) }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var dragPreviewText by remember { mutableStateOf("") }
     var tempSpeed by remember { mutableStateOf(false) }
-    var suppressTap by remember { mutableStateOf(false) }
     var speedMenuOpen by remember { mutableStateOf(false) }
     var sleepMenuOpen by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<String?>(null) } // "episodes" / "tracks" / "info"
@@ -862,6 +866,8 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     var boxWidthPx by remember { mutableIntStateOf(1) }
     var introSkipped by remember(state.episodeIndex) { mutableStateOf(false) }
     var showExternalPrompt by remember { mutableStateOf(false) }
+    var orientationChosenByUser by remember { mutableStateOf(false) }
+    var defaultOrientationApplied by remember { mutableStateOf(false) }
 
     // 内置播放报错且开启「播放失败自动尝试其他内核」：自动弹出是否用外部播放器打开，不让人卡在错误页
     LaunchedEffect(state.error, state.prefs.autoFallbackKernel) {
@@ -894,19 +900,108 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         }
     }
 
-    // 进入播放页：隐藏系统栏 + 保持常亮；退出时恢复系统栏与当前窗口亮度
+    // 进入播放页：保持常亮；退出时恢复窗口亮度、竖屏方向与系统栏
     DisposableEffect(activity) {
         val window = activity?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             runCatching {
                 window?.attributes = window.attributes.apply { screenBrightness = initialBrightness }
             }
-            controller?.show(WindowInsetsCompat.Type.systemBars())
+            runCatching {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            runCatching {
+                val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // 横屏沉浸式：隐藏状态栏和导航栏；竖屏恢复显示
+    LaunchedEffect(activity, isLandscape) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (isLandscape) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // 进入播放页按「默认屏幕方向」设置：横屏 / 竖屏 / 自动（宽屏视频横屏，竖屏视频竖屏）
+    LaunchedEffect(
+        state.prefs.defaultOrientation,
+        state.videoWidth,
+        state.videoHeight,
+        isLandscape,
+        activity,
+    ) {
+        if (orientationChosenByUser || defaultOrientationApplied) return@LaunchedEffect
+        val act = activity ?: return@LaunchedEffect
+        when (state.prefs.defaultOrientation) {
+            VideoDefaultOrientation.LANDSCAPE -> {
+                defaultOrientationApplied = true
+                if (!isLandscape) {
+                    runCatching { act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+                }
+            }
+            VideoDefaultOrientation.PORTRAIT -> {
+                defaultOrientationApplied = true
+                if (isLandscape) {
+                    runCatching { act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+                }
+            }
+            else -> {
+                if (state.videoWidth > 0 && state.videoHeight > 0) {
+                    defaultOrientationApplied = true
+                    val wantLandscape = state.videoWidth > state.videoHeight
+                    if (wantLandscape != isLandscape) {
+                        runCatching {
+                            act.requestedOrientation = if (wantLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleFullscreen() {
+        orientationChosenByUser = true
+        runCatching {
+            activity?.requestedOrientation = if (isLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+    }
+
+    // 返回键：先收起菜单/面板；锁屏先解锁；横屏先切回竖屏；竖屏才退出播放页
+    BackHandler {
+        when {
+            speedMenuOpen -> speedMenuOpen = false
+            sleepMenuOpen -> sleepMenuOpen = false
+            panel != null -> panel = null
+            locked -> {
+                locked = false
+                wake()
+                showHint("已解锁")
+            }
+            isLandscape -> {
+                orientationChosenByUser = true
+                runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+            }
+            else -> {
+                vm.saveProgress()
+                onBack()
+            }
         }
     }
 
@@ -983,23 +1078,12 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         }
     }
 
-    // 控件 3.2 秒自动隐藏；锁屏后只隐藏锁按钮
+    // 控件 3.2 秒自动隐藏；锁屏后锁按钮保持常显，保证随时可以解锁
     val panelOpen = panel != null || speedMenuOpen || sleepMenuOpen
     LaunchedEffect(controlsVisible, state.isPlaying, tick, dragFraction, panelOpen, locked, state.autoNextCountdown) {
-        if (locked) {
-            if (lockVisible) {
-                delay(3200)
-                lockVisible = false
-            }
-        } else if (controlsVisible && state.isPlaying && dragFraction == null && !panelOpen && state.autoNextCountdown == null) {
+        if (!locked && controlsVisible && state.isPlaying && dragFraction == null && !panelOpen && state.autoNextCountdown == null) {
             delay(3200)
             controlsVisible = false
-        }
-    }
-    LaunchedEffect(locked, lockVisible, lockTick) {
-        if (locked && lockVisible) {
-            delay(3200)
-            lockVisible = false
         }
     }
 
@@ -1095,12 +1179,34 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         }.onFailure { showHint("保存失败") }
     }
 
+    val request = state.request
+    val pipActive = PipController.inPip || activity?.isInPictureInPictureMode == true || inPip
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
             .onSizeChanged { boxWidthPx = it.width.coerceAtLeast(1) },
     ) {
+        // 竖屏：视频区按 16:9 占满宽度置顶；横屏：视频铺满全屏
+        val videoAreaModifier = if (isLandscape) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .align(Alignment.TopCenter)
+        }
+        val videoOverlayModifier = if (isLandscape) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .align(Alignment.TopCenter)
+        }
+        Box(modifier = videoAreaModifier) {
         if (player != null) {
             Box(
                 modifier = Modifier
@@ -1150,171 +1256,197 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
             }
         }
 
-        // 统一手势层（位于控件层下方，不遮挡控件点击；锁屏时全部手势失效，单击只唤出锁按钮）
+        // 画面空白区域统一手势层：只负责单击/双击/长按/拖动/双指缩放；
+        // 位于按钮层下方，按钮自己消费点击；锁屏时此层完全不响应。
         Box(
             Modifier
                 .fillMaxSize()
                 .pointerInput(locked) {
-                    if (locked) {
+                    if (locked) return@pointerInput
+                    val longPressTimeoutMs = 500L
+                    val longPressSlop = 24.dp.toPx()
+                    val dragSlop = 16.dp.toPx()
+                    var pendingSingleTapJob: Job? = null
+                    var lastTapUpTime = 0L
+                    var lastTapPos = Offset.Zero
+                    try {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            waitForUpOrCancellation()
-                            lockVisible = true
-                            lockTick++
-                        }
-                        return@pointerInput
-                    }
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        val up = withTimeoutOrNull(500L) { waitForUpOrCancellation() }
-                        if (up == null) {
-                            suppressTap = true
-                            vm.beginTempSpeed()
-                            tempSpeed = true
-                            waitForUpOrCancellation()
-                            vm.endTempSpeed()
-                            tempSpeed = false
-                            wake()
-                        }
-                    }
-                }
-                .pointerInput(locked) {
-                    if (locked) return@pointerInput
-                    detectTapGestures(
-                        onTap = {
-                            if (suppressTap) {
-                                suppressTap = false
-                            } else if (controlsVisible) {
-                                controlsVisible = false
-                            } else {
-                                wake()
-                            }
-                        },
-                        onDoubleTap = { offset -> handleDoubleTap(offset.x) },
-                    )
-                }
-                .pointerInput(locked, state.durationMs) {
-                    if (locked) return@pointerInput
-                    val width = boxWidthPx.coerceAtLeast(1).toFloat()
-                    var mode = 0 // 0 未定 / 1 横滑 / 2 亮度 / 3 音量 / 4 放大后平移
-                    var startX = 0f
-                    var totalDx = 0f
-                    var totalDy = 0f
-                    var startPos = 0L
-                    var startBrightness = 0.5f
-                    var startVolume = 0f
-                    detectDragGestures(
-                        onDragStart = { pos ->
-                            mode = if (currentZoomState.value > 1.01f) 4 else 0
-                            startX = pos.x
-                            totalDx = 0f
-                            totalDy = 0f
-                            startPos = currentPositionState.value
-                            val winBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
-                            startBrightness = if (winBrightness in 0f..1f) winBrightness else 0.5f
-                            startVolume = currentPlayerState.value?.volume ?: 1f
-                        },
-                        onDrag = { change, dragAmount ->
-                            if (mode == 0) {
-                                totalDx += dragAmount.x
-                                totalDy += dragAmount.y
-                                val slop = 16.dp.toPx()
-                                if (abs(totalDx) > slop || abs(totalDy) > slop) {
-                                    mode = if (abs(totalDx) > abs(totalDy)) 1 else if (startX < width / 2f) 2 else 3
-                                    if (mode == 1) totalDx = dragAmount.x else totalDy = dragAmount.y
-                                }
-                            }
-                            if (mode != 0) when (mode) {
-                                1 -> {
-                                    totalDx += dragAmount.x
-                                    val dur = state.durationMs
-                                    val delta = (totalDx / width * 90_000L).toLong()
-                                    val preview = (startPos + delta).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
-                                    horizontalPreviewMs = preview
-                                    horizontalDeltaText = (if (delta >= 0) "+" else "") + "${delta / 1000}s"
-                                    change.consume()
-                                }
-                                2 -> {
-                                    totalDy += dragAmount.y
-                                    val h = size.height.coerceAtLeast(1).toFloat()
-                                    val value = (startBrightness - totalDy / (h * 0.7f)).coerceIn(0f, 1f)
-                                    setWindowBrightness(value)
-                                    verticalIndicator = VerticalIndicator(true, value)
-                                    change.consume()
-                                }
-                                3 -> {
-                                    totalDy += dragAmount.y
-                                    val h = size.height.coerceAtLeast(1).toFloat()
-                                    val value = (startVolume - totalDy / (h * 0.7f)).coerceIn(0f, 1f)
-                                    currentPlayerState.value?.volume = value
-                                    verticalIndicator = VerticalIndicator(false, value)
-                                    change.consume()
-                                }
-                                4 -> {
-                                    zoomOffset = Offset(zoomOffset.x + dragAmount.x, zoomOffset.y + dragAmount.y)
-                                    change.consume()
-                                }
-                            }
-                        },
-                        onDragEnd = {
-                            if (mode == 1) {
-                                horizontalPreviewMs?.let { vm.seekTo(it); wake() }
-                            }
-                            horizontalPreviewMs = null
-                            horizontalDeltaText = ""
-                            if (mode == 2 || mode == 3) {
-                                scope.launch(crashContext) {
-                                    delay(800)
-                                    verticalIndicator = null
-                                }
-                            }
-                            mode = 0
-                        },
-                        onDragCancel = {
-                            horizontalPreviewMs = null
-                            horizontalDeltaText = ""
-                            if (mode == 2 || mode == 3) {
-                                scope.launch(crashContext) {
-                                    delay(800)
-                                    verticalIndicator = null
-                                }
-                            }
-                            mode = 0
-                        },
-                    )
-                }
-                .pointerInput(locked) {
-                    if (locked) return@pointerInput
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var prevDist = 0f
-                        do {
-                            val ev = awaitPointerEvent()
-                            if (ev.changes.size >= 2) {
-                                val p1 = ev.changes[0].position
-                                val p2 = ev.changes[1].position
-                                val dist = (p1 - p2).getDistance()
-                                if (prevDist > 0f && dist > 0f) {
-                                    zoomScale = (zoomScale * dist / prevDist).coerceIn(1f, 3f)
-                                    if (zoomScale <= 1.001f) {
-                                        zoomOffset = Offset.Zero
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            val downTime = SystemClock.uptimeMillis()
+                            val width = boxWidthPx.coerceAtLeast(1).toFloat()
+                            val height = size.height.coerceAtLeast(1).toFloat()
+                            var multiTouch = false
+                            var dragStarted = false
+                            var dragMode = 0 // 0 未定 / 1 横滑 / 2 亮度 / 3 音量 / 4 放大后平移
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var startPos = currentPositionState.value
+                            var startBrightness = 0.5f
+                            var startVolume = 1f
+                            var prevDist = 0f
+                            var longPressActive = false
+                            try {
+                                while (true) {
+                                    val elapsed = SystemClock.uptimeMillis() - downTime
+                                    val waitLongPress = !multiTouch && !dragStarted && dragMode == 0 && !longPressActive
+                                    val event = if (waitLongPress) {
+                                        val remaining = (longPressTimeoutMs - elapsed).coerceAtLeast(1L)
+                                        withTimeoutOrNull(remaining) { awaitPointerEvent() }
                                     } else {
-                                        val pan = ev.changes[0].position - ev.changes[0].previousPosition
-                                        zoomOffset = Offset(zoomOffset.x + pan.x, zoomOffset.y + pan.y)
+                                        awaitPointerEvent()
+                                    }
+                                    if (event == null) {
+                                        // 满 500ms 没抬手、没移动超过 24dp、没有多指：进入临时 2 倍速
+                                        if (!multiTouch && !dragStarted && dragMode == 0 && currentPlayerState.value != null) {
+                                            longPressActive = true
+                                            vm.beginTempSpeed()
+                                            tempSpeed = true
+                                            while (true) {
+                                                val pressEvent = awaitPointerEvent()
+                                                pressEvent.changes.forEach { it.consume() }
+                                                if (pressEvent.changes.none { it.pressed }) break
+                                            }
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (multiTouch || event.changes.size >= 2) {
+                                        multiTouch = true
+                                        if (pressed.size >= 2) {
+                                            val p1 = pressed[0].position
+                                            val p2 = pressed[1].position
+                                            val dist = (p1 - p2).getDistance()
+                                            if (prevDist > 0f && dist > 0f) {
+                                                zoomScale = (zoomScale * dist / prevDist).coerceIn(1f, 3f)
+                                                if (zoomScale <= 1.001f) {
+                                                    zoomOffset = Offset.Zero
+                                                } else {
+                                                    val pan = pressed[0].position - pressed[0].previousPosition
+                                                    zoomOffset = Offset(zoomOffset.x + pan.x, zoomOffset.y + pan.y)
+                                                }
+                                            }
+                                            prevDist = dist
+                                        } else {
+                                            prevDist = 0f
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                        if (pressed.isEmpty()) return@awaitEachGesture
+                                        continue
+                                    }
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                    if (change == null) return@awaitEachGesture
+                                    if (!change.pressed) {
+                                        val upPos = change.position
+                                        if (!dragStarted && dragMode == 0) {
+                                            val now = SystemClock.uptimeMillis()
+                                            val isDouble = lastTapUpTime > 0L &&
+                                                now - lastTapUpTime <= viewConfiguration.doubleTapTimeoutMillis &&
+                                                (upPos - lastTapPos).getDistance() <= viewConfiguration.touchSlop * 2.5f &&
+                                                pendingSingleTapJob != null
+                                            if (isDouble) {
+                                                pendingSingleTapJob?.cancel()
+                                                pendingSingleTapJob = null
+                                                lastTapUpTime = 0L
+                                                handleDoubleTap(upPos.x)
+                                            } else {
+                                                pendingSingleTapJob?.cancel()
+                                                lastTapUpTime = now
+                                                lastTapPos = upPos
+                                                pendingSingleTapJob = scope.launch(crashContext) {
+                                                    delay(viewConfiguration.doubleTapTimeoutMillis + 24L)
+                                                    if (lastTapUpTime == now) {
+                                                        if (controlsVisible) {
+                                                            controlsVisible = false
+                                                        } else {
+                                                            wake()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else if (dragMode == 1) {
+                                            horizontalPreviewMs?.let { vm.seekTo(it); wake() }
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    val move = (change.position - downPos).getDistance()
+                                    if (!dragStarted && move >= longPressSlop) {
+                                        dragStarted = true
+                                        dragMode = if (currentZoomState.value > 1.01f) 4 else 0
+                                        totalDx = 0f
+                                        totalDy = 0f
+                                        startPos = currentPositionState.value
+                                        val winBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
+                                        startBrightness = if (winBrightness in 0f..1f) winBrightness else 0.5f
+                                        startVolume = currentPlayerState.value?.volume ?: 1f
+                                    }
+                                    if (dragStarted) {
+                                        val delta = change.position - change.previousPosition
+                                        if (dragMode == 0) {
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            if (abs(totalDx) > dragSlop || abs(totalDy) > dragSlop) {
+                                                dragMode = if (abs(totalDx) > abs(totalDy)) {
+                                                    1
+                                                } else if (downPos.x < width / 2f) {
+                                                    2
+                                                } else {
+                                                    3
+                                                }
+                                                if (dragMode == 1) totalDx = 0f else totalDy = 0f
+                                            }
+                                        }
+                                        when (dragMode) {
+                                            1 -> {
+                                                totalDx += delta.x
+                                                val dur = state.durationMs
+                                                val deltaMs = (totalDx / width * 90_000L).toLong()
+                                                val preview = (startPos + deltaMs).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+                                                horizontalPreviewMs = preview
+                                                horizontalDeltaText = (if (deltaMs >= 0) "+" else "") + "${deltaMs / 1000}s"
+                                                change.consume()
+                                            }
+                                            2 -> {
+                                                totalDy += delta.y
+                                                val value = (startBrightness - totalDy / (height * 0.7f)).coerceIn(0f, 1f)
+                                                setWindowBrightness(value)
+                                                verticalIndicator = VerticalIndicator(true, value)
+                                                change.consume()
+                                            }
+                                            3 -> {
+                                                totalDy += delta.y
+                                                val value = (startVolume - totalDy / (height * 0.7f)).coerceIn(0f, 1f)
+                                                currentPlayerState.value?.volume = value
+                                                verticalIndicator = VerticalIndicator(false, value)
+                                                change.consume()
+                                            }
+                                            4 -> {
+                                                zoomOffset = Offset(zoomOffset.x + delta.x, zoomOffset.y + delta.y)
+                                                change.consume()
+                                            }
+                                        }
                                     }
                                 }
-                                prevDist = dist
-                                ev.changes.forEach { it.consume() }
-                            } else {
-                                prevDist = 0f
+                            } finally {
+                                if (longPressActive) {
+                                    vm.endTempSpeed()
+                                    tempSpeed = false
+                                }
+                                horizontalPreviewMs = null
+                                horizontalDeltaText = ""
+                                if (dragMode == 2 || dragMode == 3) {
+                                    scope.launch(crashContext) {
+                                        delay(800)
+                                        verticalIndicator = null
+                                    }
+                                }
                             }
-                        } while (ev.changes.any { it.pressed })
+                        }
+                    } finally {
+                        pendingSingleTapJob?.cancel()
                     }
                 },
         )
-
-        val request = state.request
-        val pipActive = PipController.inPip || activity?.isInPictureInPictureMode == true || inPip
 
         // 字幕层
         if (!pipActive && state.subtitleEnabled && displayedCue.isNotBlank()) {
@@ -1322,8 +1454,16 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 24.dp, end = 24.dp, bottom = if (controlsVisible) 132.dp else 34.dp),
+                    .then(if (isLandscape) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(
+                        start = 24.dp,
+                        end = 24.dp,
+                        bottom = if (isLandscape) {
+                            if (controlsVisible) 132.dp else 34.dp
+                        } else {
+                            10.dp
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1344,7 +1484,11 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         // 状态提示 / 重试
         when {
             request == null -> CenterHintBox("没有可播放的内容")
-            state.error != null -> CenterHintBox(state.error ?: "播放失败", actionText = "重试", onAction = vm::retry)
+            state.error != null -> CenterHintBox(
+                state.error ?: "播放失败",
+                actionText = if (locked) null else "重试",
+                onAction = if (locked) null else vm::retry,
+            )
             state.sourceResolved && player == null -> CenterHintBox("暂未接入影视源")
             state.isBuffering && !state.ended -> CircularProgressIndicator(
                 color = Color.White,
@@ -1354,7 +1498,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         }
 
         // 播完停在最后一帧：重播按钮（没有倒计时时显示）
-        if (!pipActive && state.ended && state.autoNextCountdown == null && player != null && state.error == null) {
+        if (!pipActive && !locked && state.ended && state.autoNextCountdown == null && player != null && state.error == null) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1378,8 +1522,8 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
             }
         }
 
-        // 锁屏按钮：锁定后只显示此按钮（闭锁图标 + 蓝色高亮 + 已锁定提示，和解锁态的开锁图标明显区分）
-        if (!pipActive && locked && lockVisible) {
+        // 锁屏按钮：锁定后只显示此按钮并保持常显，其他按钮与画面手势全部无效
+        if (!pipActive && locked) {
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -1409,10 +1553,16 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 )
             }
         }
+        } // end video area
 
-        // 控件层：不再用整屏 clickable 盖住下层手势；仅具体按钮消费点击
+        // 控件层：在画面手势之上，仅具体按钮消费点击；竖屏时排在视频下方，横屏时叠加在视频上
         AnimatedVisibility(
             visible = !pipActive && !locked && controlsVisible && request != null,
+            modifier = if (isLandscape) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier.fillMaxSize().padding(top = portraitVideoHeight)
+            },
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(200)),
         ) {
@@ -1443,8 +1593,15 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                             systemName = "chevron.backward",
                             contentDescription = "返回",
                             onClick = {
-                                vm.saveProgress()
-                                onBack()
+                                if (isLandscape) {
+                                    orientationChosenByUser = true
+                                    runCatching {
+                                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    }
+                                } else {
+                                    vm.saveProgress()
+                                    onBack()
+                                }
                             },
                         )
                         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -1642,10 +1799,11 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         systemName = "lock.open.fill",
                         contentDescription = "锁定屏幕",
                         onClick = {
+                            panel = null
+                            speedMenuOpen = false
+                            sleepMenuOpen = false
                             locked = true
-                            controlsVisible = true
-                            lockVisible = true
-                            lockTick++
+                            controlsVisible = false
                             showHint("屏幕已锁定")
                         },
                     )
@@ -1778,6 +1936,20 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                                 wake()
                             },
                         )
+                        Spacer(Modifier.width(8.dp))
+                        // 全屏按钮：横竖屏切换（横屏沉浸铺满 / 竖屏 16:9 置顶）
+                        PlayerStaticGlassIconButton(
+                            systemName = if (isLandscape) {
+                                "arrow.down.right.and.arrow.up.left"
+                            } else {
+                                "arrow.up.left.and.arrow.down.right"
+                            },
+                            contentDescription = if (isLandscape) "退出全屏" else "全屏",
+                            onClick = {
+                                toggleFullscreen()
+                                wake()
+                            },
+                        )
                     }
                 }
             }
@@ -1834,6 +2006,8 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
             }
         }
 
+        // 视频画面上的手势指示层（位置跟随视频区域，不拦截按钮点击）
+        Box(modifier = videoOverlayModifier) {
         // 双击快进/快退圆形涟漪 + 文案
         seekSide?.let { side ->
             Box(
@@ -1967,6 +2141,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 Text(text = hint, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
+        } // end video overlay
 
         // 选集/线路、音轨/字幕、播放信息 底部玻璃面板
         if (!pipActive && panel != null) {

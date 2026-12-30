@@ -262,7 +262,9 @@ fun OrbisApp() {
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onOpenDetail = { brief ->
-                            navController.navigate(Routes.videoDetail(brief)) { launchSingleTop = true }
+                            // 必须压入新的详情页：同路由不同 sourceId/vodId 用 launchSingleTop 会复用旧 ViewModel，
+                            // 导致点「资源来源」第三来源后画面仍停在 TMDB 详情（看起来像点了没反应）。
+                            navController.navigate(Routes.videoDetail(brief))
                         },
                         onPlay = { request -> handlePlay(request) },
                         onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },

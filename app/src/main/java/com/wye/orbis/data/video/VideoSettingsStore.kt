@@ -26,6 +26,13 @@ object VideoPlayKernel {
     const val EXTERNAL = "external"
 }
 
+/** 播放页默认屏幕方向 */
+object VideoDefaultOrientation {
+    const val AUTO = "auto"
+    const val LANDSCAPE = "landscape"
+    const val PORTRAIT = "portrait"
+}
+
 /**
  * 影库播放器可配置项（全局设置里可关/切换）：
  * - 跳过片头 / 自动连播默认开；
@@ -44,6 +51,8 @@ data class VideoPlayerPrefs(
     val defaultSpeed: Float = 1f,
     val playKernel: String = VideoPlayKernel.SYSTEM,
     val autoFallbackKernel: Boolean = true,
+    /** 默认屏幕方向：auto 按视频比例 / landscape 横屏 / portrait 竖屏 */
+    val defaultOrientation: String = VideoDefaultOrientation.AUTO,
     /** 调试开关：打开后不启动影视后台播放服务，仅用 ExoPlayer 播放 */
     val disableBackgroundService: Boolean = false,
 )
@@ -72,6 +81,7 @@ class VideoSettingsStore(private val context: Context) {
         val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
         val PLAY_KERNEL = stringPreferencesKey("player_play_kernel")
         val AUTO_FALLBACK_KERNEL = booleanPreferencesKey("player_auto_fallback_kernel")
+        val DEFAULT_ORIENTATION = stringPreferencesKey("player_default_orientation")
         val DISABLE_BACKGROUND_SERVICE = booleanPreferencesKey("player_disable_background_service_debug")
     }
 
@@ -88,6 +98,11 @@ class VideoSettingsStore(private val context: Context) {
             defaultSpeed = (prefs[Keys.DEFAULT_SPEED] ?: 1f).coerceIn(0.5f, 3f),
             playKernel = prefs[Keys.PLAY_KERNEL]?.takeIf { it == VideoPlayKernel.EXTERNAL } ?: VideoPlayKernel.SYSTEM,
             autoFallbackKernel = prefs[Keys.AUTO_FALLBACK_KERNEL] ?: true,
+            defaultOrientation = when (prefs[Keys.DEFAULT_ORIENTATION]) {
+                VideoDefaultOrientation.LANDSCAPE -> VideoDefaultOrientation.LANDSCAPE
+                VideoDefaultOrientation.PORTRAIT -> VideoDefaultOrientation.PORTRAIT
+                else -> VideoDefaultOrientation.AUTO
+            },
             disableBackgroundService = prefs[Keys.DISABLE_BACKGROUND_SERVICE] ?: false,
         )
     }
@@ -105,6 +120,7 @@ class VideoSettingsStore(private val context: Context) {
             p[Keys.DEFAULT_SPEED] = prefs.defaultSpeed.coerceIn(0.5f, 3f)
             p[Keys.PLAY_KERNEL] = prefs.playKernel
             p[Keys.AUTO_FALLBACK_KERNEL] = prefs.autoFallbackKernel
+            p[Keys.DEFAULT_ORIENTATION] = prefs.defaultOrientation
             p[Keys.DISABLE_BACKGROUND_SERVICE] = prefs.disableBackgroundService
         }
     }
