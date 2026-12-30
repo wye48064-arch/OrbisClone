@@ -93,10 +93,10 @@ class VideoPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching { createChannel() }
-            .onFailure { Log.w(TAG, "createChannel failed", it) }
-        mediaSession = runCatching {
-            MediaSession(this, "OrbisVideo").apply {
+        // 服务只是后台增强能力：初始化任一步失败都立即 stopSelf 降级无通知播放，绝不拖垮进程
+        val initResult = runCatching {
+            createChannel()
+            mediaSession = MediaSession(this, "OrbisVideo").apply {
                 setCallback(object : MediaSession.Callback() {
                     override fun onPlay() { runCatching { VideoPlaybackHolder.player?.play() } }
                     override fun onPause() { runCatching { VideoPlaybackHolder.player?.pause() } }
@@ -107,9 +107,6 @@ class VideoPlaybackService : Service() {
                 })
                 isActive = true
             }
-        }.onFailure { Log.w(TAG, "MediaSession init failed", it) }.getOrNull()
-
-        runCatching {
             val p = VideoPlaybackHolder.ensure(applicationContext)
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) = updateNotificationSafe()
@@ -118,10 +115,20 @@ class VideoPlaybackService : Service() {
             }
             playerListener = listener
             p.addListener(listener)
-        }.onFailure { Log.w(TAG, "player listener init failed", it) }
+        }
+        initResult.onFailure { Log.w(TAG, "service init failed", it) }
+        if (initResult.isFailure) {
+            failed = true
+            runCatching { CrashLogger.recordPlaybackBreadcrumb(applicationContext, "服务初始化失败（已降级）") }
+            runCatching { stopSelf() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (failed) {
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
+        }
         return try {
             val p = VideoPlaybackHolder.player ?: VideoPlaybackHolder.ensure(applicationContext)
             when (intent?.action) {
@@ -139,6 +146,7 @@ class VideoPlaybackService : Service() {
                 .getOrNull()
             if (notification == null || !startForegroundSafely(notification)) {
                 failed = true
+                runCatching { CrashLogger.recordPlaybackBreadcrumb(applicationContext, "前台服务启动失败（已降级）") }
                 runCatching { stopSelf() }
                 return START_NOT_STICKY
             }
@@ -148,6 +156,7 @@ class VideoPlaybackService : Service() {
         } catch (t: Throwable) {
             Log.w(TAG, "onStartCommand failed", t)
             failed = true
+            runCatching { CrashLogger.recordPlaybackBreadcrumb(applicationContext, "服务启动异常（已降级）") }
             runCatching { stopSelf() }
             START_NOT_STICKY
         }
@@ -300,11 +309,10 @@ class VideoPlaybackService : Service() {
         private const val ACTION_PREV = "com.wye.orbis.video.PREV"
         private const val ACTION_STOP = "com.wye.orbis.video.STOP"
 
-        fun start(context: Context) {
-            runCatching {
+        fun start(context: Context): Boolean = runCatching {
                 context.startForegroundService(Intent(context.applicationContext, VideoPlaybackService::class.java))
-            }.onFailure { Log.w(TAG, "start service failed", it) }
-        }
+                true
+            }.onFailure { Log.w(TAG, "start service failed", it) }.getOrDefault(false)
 
         fun stop(context: Context) {
             runCatching { context.stopService(Intent(context.applicationContext, VideoPlaybackService::class.java)) }

@@ -112,6 +112,9 @@ class VideoSettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun onDefaultSpeedChange(value: Float) = updatePlayerPrefs { it.copy(defaultSpeed = value) }
     fun onPlayKernelChange(value: String) = updatePlayerPrefs { it.copy(playKernel = value) }
     fun onAutoFallbackKernelChange(value: Boolean) = updatePlayerPrefs { it.copy(autoFallbackKernel = value) }
+    fun onDisableBackgroundServiceChange(value: Boolean) = updatePlayerPrefs {
+        it.copy(disableBackgroundService = value)
+    }
     /** 自动画中画与后台听视频互斥：打开一个就关掉另一个（优先 PiP） */
     fun onAutoPipChange(value: Boolean) = updatePlayerPrefs {
         if (value) it.copy(autoPip = true, backgroundAudio = false) else it.copy(autoPip = false)
@@ -350,6 +353,12 @@ fun VideoSettingsScreen(onBack: () -> Unit, showDataSource: Boolean = true) {
                 desc = "切后台/锁屏后画面暂停、声音继续，通知栏可控制（与自动画中画互斥）",
                 checked = state.playerPrefs.backgroundAudio,
                 onChange = vm::onBackgroundAudioChange,
+            )
+            PlayerPrefSwitch(
+                label = "禁用后台播放服务（调试）",
+                desc = "开启后点播放不启动影视前台服务，只用 ExoPlayer 播放，用于排查服务导致的闪退",
+                checked = state.playerPrefs.disableBackgroundService,
+                onChange = vm::onDisableBackgroundServiceChange,
             )
 
             if (showDataSource) {

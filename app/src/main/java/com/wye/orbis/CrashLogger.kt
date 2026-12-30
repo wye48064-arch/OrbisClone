@@ -1,5 +1,7 @@
 package com.wye.orbis
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -95,7 +97,11 @@ object CrashLogger {
         "${pkg.versionName} (${pkg.longVersionCode})"
     }.getOrDefault("未知")
 
-    /** 播放过程面包屑：开始初始化播放器 / 服务已启动 / 首帧已渲染 */
+    /**
+     * 播放过程面包屑（每一步都同步写盘并 fsync）：
+     * 开始初始化播放器 -> ExoPlayer 已创建 -> setMediaItem 完成 -> prepare 完成 ->
+     * 准备启动前台服务 -> 服务已启动 -> PlayerView 已挂载 -> 首帧已渲染。
+     */
     fun recordPlaybackBreadcrumb(context: Context, step: String, detail: String = currentOperation()) {
         val text = buildString {
             append("time=")
@@ -132,6 +138,7 @@ object CrashLogger {
         val time = fields["time"].orEmpty()
         val detail = fields["detail"].orEmpty()
 
+        val exitSection = readPreviousExitReasonSection(context)
         val notice = buildString {
             append("【上次疑似原生崩溃】\n")
             append("上次疑似原生崩溃，停在：")
@@ -143,12 +150,87 @@ object CrashLogger {
                 append(detail)
                 append('\n')
             }
-            append("说明：未捕获到 Java 异常，进程可能在播放初始化/解码/渲染过程中被原生库或系统终止。\n\n")
+            append(exitSection)
+            append("说明：未捕获到 Java 异常，请结合上方步骤与系统退出原因定位进程终止原因。\n\n")
         }
         val existing = readCrashLog(context)
         val content = if (existing.isBlank()) notice else notice + existing
         writeTextSync(crashFile(context), content)
         clearPlaybackBreadcrumb(context)
+    }
+
+    /** 读取系统记录的上一次进程退出原因（reason / description / status / 时间） */
+    private fun readPreviousExitReasonSection(context: Context): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return "系统退出原因：当前 Android 版本不支持读取历史退出记录\n"
+        }
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val records = runCatching {
+            am?.getHistoricalProcessExitReasons(context.packageName, 0, 10).orEmpty()
+        }.getOrDefault(emptyList())
+        val crashProcess = "${context.packageName}:crash"
+        val candidates = records.filter { it.processName != crashProcess }
+        val record = candidates.filter { it.processName == context.packageName }
+            .maxByOrNull { it.timestamp }
+            ?: candidates.maxByOrNull { it.timestamp }
+        if (record == null) {
+            return "系统退出原因：未读取到历史进程退出记录\n"
+        }
+        return buildString {
+            append("系统退出原因：")
+            append(exitReasonName(record.reason))
+            append(" (reason=${record.reason})\n")
+            append("退出说明：")
+            append(record.description?.takeIf { it.isNotBlank() }?.take(500) ?: "无")
+            append('\n')
+            append("退出状态：")
+            append(record.status)
+            if ((record.reason == ApplicationExitInfo.REASON_SIGNALED ||
+                    record.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) &&
+                record.status in 1..64
+            ) {
+                append("（${signalName(record.status)}）")
+            }
+            append('\n')
+            append("退出时间：")
+            append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.getDefault()).format(Date(record.timestamp)))
+            append('\n')
+            append("退出进程：")
+            append(record.processName)
+            append('\n')
+        }
+    }
+
+    private fun exitReasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_UNKNOWN -> "REASON_UNKNOWN"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "REASON_EXIT_SELF"
+        ApplicationExitInfo.REASON_SIGNALED -> "REASON_SIGNALED"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "REASON_LOW_MEMORY"
+        ApplicationExitInfo.REASON_CRASH -> "REASON_CRASH"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "REASON_CRASH_NATIVE"
+        ApplicationExitInfo.REASON_ANR -> "REASON_ANR"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "REASON_INITIALIZATION_FAILURE"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "REASON_PERMISSION_CHANGE"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "REASON_USER_REQUESTED"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "REASON_USER_STOPPED"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "REASON_DEPENDENCY_DIED"
+        ApplicationExitInfo.REASON_OTHER -> "REASON_OTHER"
+        ApplicationExitInfo.REASON_FREEZER -> "REASON_FREEZER"
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "REASON_PACKAGE_STATE_CHANGE"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "REASON_PACKAGE_UPDATED"
+        else -> "REASON_$reason"
+    }
+
+    private fun signalName(signal: Int): String = when (signal) {
+        4 -> "SIGILL"
+        5 -> "SIGTRAP"
+        6 -> "SIGABRT"
+        7 -> "SIGBUS"
+        8 -> "SIGFPE"
+        9 -> "SIGKILL"
+        11 -> "SIGSEGV"
+        31 -> "SIGSYS"
+        else -> "SIG$signal"
     }
 
     private fun writeTextSync(file: File, text: String): Boolean = runCatching {

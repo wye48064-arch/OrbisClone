@@ -152,6 +152,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 data class VideoTrackOption(
@@ -358,7 +359,13 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             CrashLogger.setOperation(operation)
             CrashLogger.recordPlaybackBreadcrumb(orbisApp, "开始初始化播放器", operation)
 
-            val exo = VideoPlaybackHolder.ensure(getApplication())
+            val exo = try {
+                VideoPlaybackHolder.ensure(getApplication())
+            } catch (t: Throwable) {
+                CrashLogger.recordPlaybackBreadcrumb(orbisApp, "ExoPlayer 创建失败", operation)
+                throw t
+            }
+            CrashLogger.recordPlaybackBreadcrumb(orbisApp, "ExoPlayer 已创建", operation)
             // 同一 ExoPlayer 复用：切集/换线路只换 MediaItem，不重建播放器与音频焦点
             playerListener?.let { runCatching { exo.removeListener(it) } }
             runCatching { exo.stop() }
@@ -376,8 +383,10 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(request.title).build())
                 .build()
             exo.setMediaItem(item, startPosition)
+            CrashLogger.recordPlaybackBreadcrumb(orbisApp, "setMediaItem 完成", operation)
             exo.setPlaybackSpeed(_uiState.value.speed)
             exo.prepare()
+            CrashLogger.recordPlaybackBreadcrumb(orbisApp, "prepare 完成", operation)
             exo.playWhenReady = true
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -439,7 +448,15 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             exo.addListener(listener)
             updateTracks(exo.currentTracks)
             // 启动影视后台播放服务（通知栏/锁屏控制，与音库 MusicService 独立）
-            VideoPlaybackService.start(getApplication())
+            if (_uiState.value.prefs.disableBackgroundService) {
+                CrashLogger.recordPlaybackBreadcrumb(orbisApp, "已跳过后台播放服务（调试）", operation)
+            } else {
+                CrashLogger.recordPlaybackBreadcrumb(orbisApp, "准备启动前台服务", operation)
+                val serviceStartRequested = VideoPlaybackService.start(getApplication())
+                if (!serviceStartRequested) {
+                    CrashLogger.recordPlaybackBreadcrumb(orbisApp, "前台服务启动请求失败（已降级）", operation)
+                }
+            }
             _uiState.update {
                 it.copy(
                     sourceResolved = true,
@@ -838,6 +855,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     val pipObserved = PipController.inPip
     LaunchedEffect(pipObserved) { inPip = pipObserved || activity?.isInPictureInPictureMode == true }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    val playerViewMountedLogged = remember { AtomicReference<ExoPlayer?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var zoomOffset by remember { mutableStateOf(Offset.Zero) }
     var boxWidthPx by remember { mutableIntStateOf(1) }
@@ -1109,6 +1127,12 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     },
                     update = { view ->
                         view.player = player
+                        if (playerViewMountedLogged.getAndSet(player) !== player) {
+                            CrashLogger.recordPlaybackBreadcrumb(
+                                orbisApp ?: context.applicationContext,
+                                "PlayerView 已挂载",
+                            )
+                        }
                         view.resizeMode = when (state.resizeMode) {
                             1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL

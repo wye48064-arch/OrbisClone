@@ -44,6 +44,8 @@ data class VideoPlayerPrefs(
     val defaultSpeed: Float = 1f,
     val playKernel: String = VideoPlayKernel.SYSTEM,
     val autoFallbackKernel: Boolean = true,
+    /** 调试开关：打开后不启动影视后台播放服务，仅用 ExoPlayer 播放 */
+    val disableBackgroundService: Boolean = false,
 )
 
 /**
@@ -70,6 +72,7 @@ class VideoSettingsStore(private val context: Context) {
         val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
         val PLAY_KERNEL = stringPreferencesKey("player_play_kernel")
         val AUTO_FALLBACK_KERNEL = booleanPreferencesKey("player_auto_fallback_kernel")
+        val DISABLE_BACKGROUND_SERVICE = booleanPreferencesKey("player_disable_background_service_debug")
     }
 
     val playerPrefs: Flow<VideoPlayerPrefs> = context.videoSettingsDataStore.data.map { prefs ->
@@ -85,6 +88,7 @@ class VideoSettingsStore(private val context: Context) {
             defaultSpeed = (prefs[Keys.DEFAULT_SPEED] ?: 1f).coerceIn(0.5f, 3f),
             playKernel = prefs[Keys.PLAY_KERNEL]?.takeIf { it == VideoPlayKernel.EXTERNAL } ?: VideoPlayKernel.SYSTEM,
             autoFallbackKernel = prefs[Keys.AUTO_FALLBACK_KERNEL] ?: true,
+            disableBackgroundService = prefs[Keys.DISABLE_BACKGROUND_SERVICE] ?: false,
         )
     }
 
@@ -101,6 +105,7 @@ class VideoSettingsStore(private val context: Context) {
             p[Keys.DEFAULT_SPEED] = prefs.defaultSpeed.coerceIn(0.5f, 3f)
             p[Keys.PLAY_KERNEL] = prefs.playKernel
             p[Keys.AUTO_FALLBACK_KERNEL] = prefs.autoFallbackKernel
+            p[Keys.DISABLE_BACKGROUND_SERVICE] = prefs.disableBackgroundService
         }
     }
 
