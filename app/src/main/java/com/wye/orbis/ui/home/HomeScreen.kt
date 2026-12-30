@@ -66,6 +66,7 @@ private data class Edition(
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit,
+    onAppearance: (Boolean) -> Unit,
     onTab: (OrbisTab) -> Unit,
     onRead: (String) -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
@@ -157,13 +158,7 @@ fun HomeScreen(
     val mode = remember { context.getSharedPreferences("appearance", 0) }
     var theme by remember { mutableIntStateOf(mode.getInt("home", 0)) }
     val dark = if (theme == 0) isSystemInDarkTheme() else theme == 2
-    val view = androidx.compose.ui.platform.LocalView.current
-    LifecycleResumeEffect(dark) {
-        val window = (context as? android.app.Activity)?.window
-        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
-        controller?.isAppearanceLightStatusBars = !dark
-        onPauseOrDispose { controller?.isAppearanceLightStatusBars = false }
-    }
+    LaunchedEffect(dark) { onAppearance(dark) }
     val palette = remember(dark, androidx.compose.ui.platform.LocalConfiguration.current) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }

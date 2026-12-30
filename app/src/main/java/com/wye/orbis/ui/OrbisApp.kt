@@ -135,6 +135,16 @@ fun OrbisApp() {
     val currentTab = selectedTab.takeIf { currentRoute == OrbisTab.Home.route }
     val showBottomBar = backStackEntry == null || currentTab != null
 
+    // Retained pages may pause after the next tab resumes. Only the visible route owns the system icons.
+    var darkHome by rememberSaveable { mutableStateOf(true) }
+    val windowView = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(currentRoute, currentTab, darkHome, windowView) {
+        if (currentRoute != Routes.VIDEO_PLAYER) {
+            val window = (uiContext as? android.app.Activity)?.window ?: return@LaunchedEffect
+            androidx.core.view.WindowCompat.getInsetsController(window, windowView)
+                .isAppearanceLightStatusBars = currentTab == OrbisTab.Home && !darkHome
+        }
+    }
     val barLink = rememberOrbisBarScrollLink()
     LaunchedEffect(currentRoute, selectedTab) { barLink.expand() }
 
@@ -264,6 +274,7 @@ fun OrbisApp() {
                         CompositionLocalProvider(LocalPageOverlay provides tabOverlay) {
                         when (OrbisTab.entries.first { it.route == route }) {
                             OrbisTab.Home -> HomeScreen(
+                                onAppearance = { darkHome = it },
                                 onTab = { selectedTab = it },
                                 onRead = { navController.navigate("reader/$it") },
                                 onPlay = ::handlePlay,
