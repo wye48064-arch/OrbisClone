@@ -30,8 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavHostController
+import androidx.navigation3.runtime.NavEntry
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
+import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavDisplay
+import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -121,7 +127,8 @@ fun OrbisApp() {
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val currentTab = OrbisTab.entries.firstOrNull { it.route == currentRoute }
+    var selectedTab by rememberSaveable { mutableStateOf(OrbisTab.Home) }
+    val currentTab = selectedTab.takeIf { currentRoute == OrbisTab.Home.route }
     val showBottomBar = backStackEntry == null || currentTab != null
 
     // 底栏滚动联动：当前页面把自己的纵向 ScrollState 注册进 barLink，
@@ -134,7 +141,7 @@ fun OrbisApp() {
     barLink.barState = barState
 
     // 切换页面 / 切 Tab 时底栏恢复展开（spring 过渡回完整四 Tab）
-    LaunchedEffect(currentRoute) {
+    LaunchedEffect(currentRoute, selectedTab) {
         barState.expand()
     }
 
@@ -163,7 +170,7 @@ fun OrbisApp() {
         ) {
             OrbisLiquidBottomBar(
                 selected = currentTab ?: OrbisTab.Home,
-                onSelect = { tab -> navController.switchTab(tab) },
+                onSelect = { tab -> selectedTab = tab },
                 onSearch = {
                     navController.navigate(Routes.SEARCH) { launchSingleTop = true }
                 },
@@ -220,55 +227,67 @@ fun OrbisApp() {
             },
         ) {
             composable(OrbisTab.Home.route) {
-                HomeScreen(
-                    onTab = { navController.switchTab(it) },
-                    onRead = { navController.navigate("reader/$it") },
-                    onPlay = ::handlePlay,
-                    onMusic = { navController.navigate(Routes.AUDIO_PLAYER) },
-                    barLink = barLink,
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                )
-            }
-            composable(OrbisTab.Books.route) {
-                BooksScreen(
-                    onRead = { navController.navigate("reader/$it") },
-                    barLink = barLink,
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                )
+                val keys = remember { OrbisTab.entries.map { it.route }.toSet() }
+                val motion = remember {
+                    GlasmioNavHeaderMotion(selectedTab.route) { _, _, _ -> GlasmioNavigationOperation.Tab }
+                }
+                GlasmioNavDisplay(
+                    backStack = listOf(selectedTab.route),
+                    motion = motion,
+                    modifier = Modifier.fillMaxSize(),
+                    onBack = { selectedTab = OrbisTab.Home },
+                    swipeBackEnabled = false,
+                    retainedTabKeys = keys,
+                ) { route ->
+                    NavEntry(route, contentKey = route) {
+                        when (OrbisTab.entries.first { it.route == route }) {
+                            OrbisTab.Home -> HomeScreen(
+                                onTab = { selectedTab = it },
+                                onRead = { navController.navigate("reader/$it") },
+                                onPlay = ::handlePlay,
+                                onMusic = { navController.navigate(Routes.AUDIO_PLAYER) },
+                                barLink = barLink,
+                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                            )
+                            OrbisTab.Books -> BooksScreen(
+                                onRead = { navController.navigate("reader/$it") },
+                                barLink = barLink,
+                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                            )
+                            OrbisTab.Audio -> AudioScreen(
+                                barLink = barLink,
+                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                onOpenSources = { navController.navigate(Routes.AUDIO_SOURCES) },
+                                onOpenCollection = { kind, id ->
+                                    navController.navigate(Routes.audioCollection(kind, id))
+                                },
+                                onOpenList = { kind -> navController.navigate(Routes.audioList(kind)) },
+                                onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+                            )
+                            OrbisTab.Video -> VideoScreen(
+                                barLink = barLink,
+                                onOpenDetail = { brief ->
+                                    navController.navigate(Routes.videoDetail(brief))
+                                },
+                                onOpenCategory = { category ->
+                                    navController.navigate(Routes.videoCategory(category))
+                                },
+                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
+                                onOpenSourceLibrary = { sourceId, categoryId, title ->
+                                    navController.navigate(Routes.videoLibrary(sourceId, categoryId, title))
+                                },
+                                onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
+                                onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
+                                onPlay = { request -> handlePlay(request) },
+                            )
+                        }
+                    }
+                }
+                BackHandler(enabled = selectedTab != OrbisTab.Home) { selectedTab = OrbisTab.Home }
             }
             composable("reader/{id}") { entry ->
                 ReaderScreen(entry.arguments?.getString("id").orEmpty()) { navController.popBackStack() }
-            }
-            composable(OrbisTab.Audio.route) {
-                AudioScreen(
-                    barLink = barLink,
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                    onOpenSources = { navController.navigate(Routes.AUDIO_SOURCES) },
-                    onOpenCollection = { kind, id ->
-                        navController.navigate(Routes.audioCollection(kind, id))
-                    },
-                    onOpenList = { kind -> navController.navigate(Routes.audioList(kind)) },
-                    onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
-                )
-            }
-            composable(OrbisTab.Video.route) {
-                VideoScreen(
-                    barLink = barLink,
-                    onOpenDetail = { brief ->
-                        navController.navigate(Routes.videoDetail(brief))
-                    },
-                    onOpenCategory = { category ->
-                        navController.navigate(Routes.videoCategory(category))
-                    },
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                    onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
-                    onOpenSourceLibrary = { sourceId, categoryId, title ->
-                        navController.navigate(Routes.videoLibrary(sourceId, categoryId, title))
-                    },
-                    onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
-                    onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
-                    onPlay = { request -> handlePlay(request) },
-                )
             }
 
             composable(Routes.SEARCH) {
@@ -466,15 +485,5 @@ fun OrbisApp() {
                 )
             }
         }
-    }
-}
-
-private fun NavHostController.switchTab(tab: OrbisTab) {
-    navigate(tab.route) {
-        popUpTo(graph.findStartDestination().id) {
-            saveState = true
-        }
-        launchSingleTop = true
-        restoreState = true
     }
 }
