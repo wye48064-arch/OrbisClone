@@ -14,16 +14,17 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import com.wye.orbis.OrbisApplication
+import com.wye.orbis.MainActivity
+import com.wye.orbis.R
 
 /**
  * 影视播放器全局持有者：供播放页 ViewModel 与后台/画中画通知服务共享同一个 ExoPlayer，
@@ -77,71 +78,109 @@ object VideoPlaybackHolder {
  * 影视后台播放/画中画辅助服务：
  * 前台通知 + 系统 MediaSession，支持通知栏/锁屏 播放暂停、上一集、下一集、拖动进度，
  * 用于「听视频」后台模式与画中画场景，不触碰音库 MusicService。
+ *
+ * 注意：这个服务只是后台增强能力，任何初始化/通知/权限异常都必须在这里吞掉并 stopSelf，
+ * 绝不能把异常抛回主线程拖垮正在进行的播放页（服务起不来就降级为无通知播放）。
  */
 @OptIn(UnstableApi::class)
 class VideoPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var playerListener: Player.Listener? = null
+    private var failed = false
+    private var foregroundStarted = false
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
-        mediaSession = MediaSession(this, "OrbisVideo").apply {
-            setCallback(object : MediaSession.Callback() {
-                override fun onPlay() { VideoPlaybackHolder.player?.play() }
-                override fun onPause() { VideoPlaybackHolder.player?.pause() }
-                override fun onSkipToNext() { VideoPlaybackHolder.onNext?.invoke() }
-                override fun onSkipToPrevious() { VideoPlaybackHolder.onPrev?.invoke() }
-                override fun onSeekTo(pos: Long) { VideoPlaybackHolder.player?.seekTo(pos) }
-                override fun onStop() { VideoPlaybackHolder.player?.pause() }
-            })
-            isActive = true
-        }
-        val p = VideoPlaybackHolder.ensure(applicationContext)
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) = updateNotification()
-            override fun onPlaybackStateChanged(playbackState: Int) = updateNotification()
-            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = updateNotification()
-        }
-        playerListener = listener
-        p.addListener(listener)
+        runCatching { createChannel() }
+            .onFailure { Log.w(TAG, "createChannel failed", it) }
+        mediaSession = runCatching {
+            MediaSession(this, "OrbisVideo").apply {
+                setCallback(object : MediaSession.Callback() {
+                    override fun onPlay() { runCatching { VideoPlaybackHolder.player?.play() } }
+                    override fun onPause() { runCatching { VideoPlaybackHolder.player?.pause() } }
+                    override fun onSkipToNext() { runCatching { VideoPlaybackHolder.onNext?.invoke() } }
+                    override fun onSkipToPrevious() { runCatching { VideoPlaybackHolder.onPrev?.invoke() } }
+                    override fun onSeekTo(pos: Long) { runCatching { VideoPlaybackHolder.player?.seekTo(pos) } }
+                    override fun onStop() { runCatching { VideoPlaybackHolder.player?.pause() } }
+                })
+                isActive = true
+            }
+        }.onFailure { Log.w(TAG, "MediaSession init failed", it) }.getOrNull()
+
+        runCatching {
+            val p = VideoPlaybackHolder.ensure(applicationContext)
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = updateNotificationSafe()
+                override fun onPlaybackStateChanged(playbackState: Int) = updateNotificationSafe()
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = updateNotificationSafe()
+            }
+            playerListener = listener
+            p.addListener(listener)
+        }.onFailure { Log.w(TAG, "player listener init failed", it) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val p = VideoPlaybackHolder.player ?: VideoPlaybackHolder.ensure(applicationContext)
-        when (intent?.action) {
-            ACTION_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
-            ACTION_NEXT -> VideoPlaybackHolder.onNext?.invoke()
-            ACTION_PREV -> VideoPlaybackHolder.onPrev?.invoke()
-            ACTION_STOP -> {
-                p.pause()
-                stopSelf()
+        return try {
+            val p = VideoPlaybackHolder.player ?: VideoPlaybackHolder.ensure(applicationContext)
+            when (intent?.action) {
+                ACTION_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
+                ACTION_NEXT -> VideoPlaybackHolder.onNext?.invoke()
+                ACTION_PREV -> VideoPlaybackHolder.onPrev?.invoke()
+                ACTION_STOP -> {
+                    p.pause()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+            val notification = runCatching { buildNotification() }
+                .onFailure { Log.w(TAG, "buildNotification failed", it) }
+                .getOrNull()
+            if (notification == null || !startForegroundSafely(notification)) {
+                failed = true
+                runCatching { stopSelf() }
                 return START_NOT_STICKY
             }
+            updateSessionSafe()
+            START_STICKY
+        } catch (t: Throwable) {
+            Log.w(TAG, "onStartCommand failed", t)
+            failed = true
+            runCatching { stopSelf() }
+            START_NOT_STICKY
         }
-        startForegroundCompat(buildNotification())
-        updateSession()
-        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        playerListener?.let { VideoPlaybackHolder.player?.removeListener(it) }
+        runCatching { playerListener?.let { VideoPlaybackHolder.player?.removeListener(it) } }
         playerListener = null
-        mediaSession?.isActive = false
-        mediaSession?.release()
+        runCatching {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+        }
         mediaSession = null
+        if (foregroundStarted) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            foregroundStarted = false
+        }
         super.onDestroy()
     }
 
-    private fun updateNotification() {
-        if (VideoPlaybackHolder.player == null) return
-        val n = buildNotification()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { nm.notify(NOTIFICATION_ID, n) }
-        updateSession()
+    private fun updateNotificationSafe() {
+        if (failed) return
+        runCatching {
+            if (VideoPlaybackHolder.player == null) return
+            val n = buildNotification()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, n)
+        }.onFailure { Log.w(TAG, "updateNotification failed", it) }
+        updateSessionSafe()
+    }
+
+    private fun updateSessionSafe() {
+        runCatching { updateSession() }.onFailure { Log.w(TAG, "updateSession failed", it) }
     }
 
     private fun updateSession() {
@@ -176,21 +215,34 @@ class VideoPlaybackService : Service() {
         val p = VideoPlaybackHolder.player
         val playing = p?.isPlaying == true
         val session = mediaSession
+        val launch = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            // 必须使用应用自身包内的资源：framework 的 android.R.drawable 会被系统当成本应用资源解析，
+            // 在部分 Android 14/15 机型上会导致 BadNotification / startForeground 直接抛异常闪退
+            .setSmallIcon(R.drawable.ic_video_stat)
             .setContentTitle(VideoPlaybackHolder.title.ifBlank { "正在播放" })
             .setContentText(VideoPlaybackHolder.subtitle)
-            .setOngoing(playing)
+            .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(
-                packageManager.getLaunchIntentForPackage(packageName)?.let {
-                    PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                },
+                PendingIntent.getActivity(
+                    this,
+                    0,
+                    launch,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
             )
-        val prev = action(ACTION_PREV, android.R.drawable.ic_media_previous, "上一集")
-        val toggle = action(ACTION_TOGGLE, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "暂停" else "播放")
-        val next = action(ACTION_NEXT, android.R.drawable.ic_media_next, "下一集")
+        val prev = action(ACTION_PREV, R.drawable.ic_video_prev, "上一集")
+        val toggle = action(
+            ACTION_TOGGLE,
+            if (playing) R.drawable.ic_video_pause else R.drawable.ic_video_play,
+            if (playing) "暂停" else "播放",
+        )
+        val next = action(ACTION_NEXT, R.drawable.ic_video_next, "下一集")
         builder.addAction(prev).addAction(toggle).addAction(next)
         if (session != null) {
             builder.setStyle(
@@ -204,16 +256,25 @@ class VideoPlaybackService : Service() {
 
     private fun action(action: String, iconRes: Int, title: String): Notification.Action {
         val intent = Intent(this, VideoPlaybackService::class.java).setAction(action)
-        val pi = PendingIntent.getService(this, action.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pi = PendingIntent.getService(
+            this,
+            action.hashCode(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         return Notification.Action.Builder(Icon.createWithResource(this, iconRes), title, pi).build()
     }
 
-    private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+    private fun startForegroundSafely(notification: Notification): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            foregroundStarted = true
+            true
+        }.onFailure { Log.w(TAG, "startForeground failed", it) }.getOrDefault(false)
     }
 
     private fun createChannel() {
@@ -229,6 +290,7 @@ class VideoPlaybackService : Service() {
     }
 
     companion object {
+        private const val TAG = "OrbisVideoService"
         private const val CHANNEL_ID = "orbis_video_playback"
         private const val NOTIFICATION_ID = 2201
         private const val ACTION_TOGGLE = "com.wye.orbis.video.TOGGLE"
@@ -239,7 +301,7 @@ class VideoPlaybackService : Service() {
         fun start(context: Context) {
             runCatching {
                 context.startForegroundService(Intent(context.applicationContext, VideoPlaybackService::class.java))
-            }
+            }.onFailure { Log.w(TAG, "start service failed", it) }
         }
 
         fun stop(context: Context) {

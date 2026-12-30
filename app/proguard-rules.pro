@@ -43,6 +43,15 @@
 # ViewModel 由默认 Factory 反射构造
 -keep class com.wye.orbis.ui.video.*ViewModel { <init>(...); }
 
+# 影库播放服务 / 外部播放器调起 / 玻璃菜单 / 元数据补全：
+# 显式保活，避免 release R8 裁剪后服务启动或菜单反射路径异常（服务在 Manifest 注册，也防止部分 ROM 按名称反射）
+-keep class com.wye.orbis.playback.VideoPlaybackService { *; }
+-keep class com.wye.orbis.playback.ExternalVideoPlayer { *; }
+-keep class com.wye.orbis.ui.components.GlassPopupMenuKt { *; }
+-keep class com.wye.orbis.data.video.VideoMetadataEnricher { *; }
+-keep class com.wye.orbis.data.video.VideoSourceSearchCache { *; }
+-keep class com.wye.orbis.ui.video.VideoDetailViewModel { <init>(...); }
+
 # Retrofit 动态代理
 -keep interface com.wye.orbis.data.video.TmdbApi { *; }
 -dontwarn okhttp3.**, okio.**, retrofit2.**, org.conscrypt.**, org.bouncycastle.**, org.openjsse.**

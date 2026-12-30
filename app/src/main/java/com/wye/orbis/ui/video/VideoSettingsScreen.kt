@@ -2,6 +2,9 @@ package com.wye.orbis.ui.video
 
 import android.app.Application
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wye.orbis.OrbisApplication
+import com.wye.orbis.data.video.VideoPlayKernel
 import com.wye.orbis.data.video.VideoPlayerPrefs
 import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.ui.components.OrbisGlassPage
@@ -101,8 +105,20 @@ class VideoSettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onSkipIntroChange(value: Boolean) = updatePlayerPrefs { it.copy(skipIntro = value) }
     fun onAutoNextChange(value: Boolean) = updatePlayerPrefs { it.copy(autoNext = value) }
-    fun onAutoPipChange(value: Boolean) = updatePlayerPrefs { it.copy(autoPip = value) }
-    fun onBackgroundAudioChange(value: Boolean) = updatePlayerPrefs { it.copy(backgroundAudio = value) }
+    fun onRememberProgressChange(value: Boolean) = updatePlayerPrefs { it.copy(rememberProgress = value) }
+    fun onDefaultResizeModeChange(value: Int) = updatePlayerPrefs { it.copy(defaultResizeMode = value.coerceIn(0, 2)) }
+    fun onSkipIntroSecChange(value: Int) = updatePlayerPrefs { it.copy(skipIntroSec = value) }
+    fun onSkipOutroSecChange(value: Int) = updatePlayerPrefs { it.copy(skipOutroSec = value) }
+    fun onDefaultSpeedChange(value: Float) = updatePlayerPrefs { it.copy(defaultSpeed = value) }
+    fun onPlayKernelChange(value: String) = updatePlayerPrefs { it.copy(playKernel = value) }
+    fun onAutoFallbackKernelChange(value: Boolean) = updatePlayerPrefs { it.copy(autoFallbackKernel = value) }
+    /** 自动画中画与后台听视频互斥：打开一个就关掉另一个（优先 PiP） */
+    fun onAutoPipChange(value: Boolean) = updatePlayerPrefs {
+        if (value) it.copy(autoPip = true, backgroundAudio = false) else it.copy(autoPip = false)
+    }
+    fun onBackgroundAudioChange(value: Boolean) = updatePlayerPrefs {
+        if (value) it.copy(backgroundAudio = true, autoPip = false) else it.copy(backgroundAudio = false)
+    }
 
     fun onServerChange(value: String) = _uiState.update { it.copy(serverUrl = value, message = null) }
     fun onImageBaseChange(value: String) = _uiState.update { it.copy(imageBase = value, message = null) }
@@ -244,7 +260,7 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
                 keyboardType = KeyboardType.Uri,
             )
 
-            // 播放设置（即时生效、默认开启；后台听视频与自动画中画互斥，优先画中画）
+            // 播放设置（即时生效、持久化；后台音频播放与自动画中画互斥，优先画中画）
             Text(
                 text = "播放设置",
                 color = LabelPrimary,
@@ -252,20 +268,82 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 4.dp),
             )
-            PlayerPrefSwitch("跳过片头", "播放开始 3 分钟内右下角显示「跳过片头 +85s」", state.playerPrefs.skipIntro, vm::onSkipIntroChange)
-            PlayerPrefSwitch("自动连播", "播完自动播放下一集，结束前 5 秒倒计时可取消", state.playerPrefs.autoNext, vm::onAutoNextChange)
+            PlayerOptionRow(
+                label = "默认播放内核",
+                options = listOf(
+                    "系统播放器（ExoPlayer/Media3）" to VideoPlayKernel.SYSTEM,
+                    "外部播放器" to VideoPlayKernel.EXTERNAL,
+                ),
+                selected = state.playerPrefs.playKernel,
+                onSelect = vm::onPlayKernelChange,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "MPV 内核",
+                    color = LabelTertiary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "即将支持",
+                    color = LabelTertiary,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(SurfaceElevated.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
             PlayerPrefSwitch(
-                label = "切后台自动画中画",
-                desc = if (state.playerPrefs.backgroundAudio) "已开启后台听视频，优先听视频，不自动进入画中画" else "离开 App 时自动进入系统小窗继续播放",
-                checked = state.playerPrefs.autoPip && !state.playerPrefs.backgroundAudio,
-                enabled = !state.playerPrefs.backgroundAudio,
+                label = "播放失败自动尝试其他内核",
+                desc = "内置播放器报错时提示「播放失败，是否用外部播放器打开」，不卡死在错误页",
+                checked = state.playerPrefs.autoFallbackKernel,
+                onChange = vm::onAutoFallbackKernelChange,
+            )
+            PlayerOptionRow(
+                label = "默认画面比例",
+                options = listOf("适应" to 0, "裁切铺满" to 1, "拉伸" to 2),
+                selected = state.playerPrefs.defaultResizeMode,
+                onSelect = vm::onDefaultResizeModeChange,
+            )
+            PlayerOptionRow(
+                label = "默认播放速度",
+                options = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).map { speed ->
+                    "${formatSpeedOption(speed)}" to speed
+                },
+                selected = state.playerPrefs.defaultSpeed,
+                onSelect = vm::onDefaultSpeedChange,
+            )
+            PlayerPrefSwitch("跳过片头", "播放开始 3 分钟内右下角显示「跳过片头」胶囊，可跳过设定时长", state.playerPrefs.skipIntro, vm::onSkipIntroChange)
+            PlayerOptionRow(
+                label = "片头时长",
+                options = listOf(30, 60, 85, 120).map { "$it 秒" to it },
+                selected = state.playerPrefs.skipIntroSec,
+                onSelect = vm::onSkipIntroSecChange,
+                enabled = state.playerPrefs.skipIntro,
+            )
+            PlayerOptionRow(
+                label = "片尾时长",
+                options = listOf(30, 60, 90, 120).map { "$it 秒" to it },
+                selected = state.playerPrefs.skipOutroSec,
+                onSelect = vm::onSkipOutroSecChange,
+            )
+            PlayerPrefSwitch("自动播放下一集", "播完自动播放下一集，结束前 5 秒倒计时可取消", state.playerPrefs.autoNext, vm::onAutoNextChange)
+            PlayerPrefSwitch("记住播放进度", "退出后保存观看进度，下次继续播放并从继续观看进入", state.playerPrefs.rememberProgress, vm::onRememberProgressChange)
+            PlayerPrefSwitch(
+                label = "自动画中画",
+                desc = if (state.playerPrefs.backgroundAudio) "当前为后台音频播放模式，开启后优先进入系统小窗" else "离开 App 时自动进入系统小窗继续播放",
+                checked = state.playerPrefs.autoPip,
                 onChange = vm::onAutoPipChange,
             )
             PlayerPrefSwitch(
-                label = "后台听视频",
-                desc = "切后台/锁屏后画面暂停、声音继续，通知栏可控制（与画中画二选一，优先画中画）",
+                label = "后台音频播放",
+                desc = "切后台/锁屏后画面暂停、声音继续，通知栏可控制（与自动画中画互斥）",
                 checked = state.playerPrefs.backgroundAudio,
-                onChange = { if (it) { vm.onAutoPipChange(false) }; vm.onBackgroundAudioChange(it) },
+                onChange = vm::onBackgroundAudioChange,
             )
 
             val message = state.message
@@ -301,6 +379,60 @@ fun VideoSettingsScreen(onBack: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(36.dp))
+        }
+    }
+}
+
+private fun formatSpeedOption(speed: Float): String {
+    val raw = if (speed == speed.toInt().toFloat()) "${speed.toInt()}.0" else speed.toString().trimEnd('0').trimEnd('.')
+    return "${raw}x"
+}
+
+@Composable
+private fun <T> PlayerOptionRow(
+    label: String,
+    options: List<Pair<String, T>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    enabled: Boolean = true,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(
+            text = label,
+            color = if (enabled) LabelPrimary else LabelPrimary.copy(alpha = 0.45f),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { (text, value) ->
+                val isSelected = value == selected && enabled
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isSelected) SystemBlue else SurfaceElevated)
+                        .then(if (enabled) Modifier.clickable { onSelect(value) } else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = text,
+                        color = when {
+                            isSelected -> Color.White
+                            enabled -> LabelPrimary
+                            else -> LabelSecondary.copy(alpha = 0.5f)
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
         }
     }
 }

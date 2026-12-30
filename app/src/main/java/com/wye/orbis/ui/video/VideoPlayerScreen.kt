@@ -60,8 +60,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +126,7 @@ import com.wye.orbis.data.video.TvEpisode
 import com.wye.orbis.data.video.VideoPlayerPrefs
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.watchedKeyFor
+import com.wye.orbis.playback.ExternalVideoPlayer
 import com.wye.orbis.playback.PipController
 import com.wye.orbis.playback.VideoPlaybackHolder
 import com.wye.orbis.playback.VideoPlaybackService
@@ -133,6 +136,7 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -211,6 +215,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var lastSavedPosition = 0L
     private var autoNextJob: Job? = null
     private var sleepJob: Job? = null
+    private var loadJob: Job? = null
     private var sleepAtEpisodeEnd = false
 
     init {
@@ -221,10 +226,24 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(prefs = prefs) }
             }
         }
-        val request = container.pendingPlayback
-        if (request != null) {
-            container.pendingPlayback = null
-            loadEpisode(request.episodeIndex, resume = true)
+        // 等首帧设置读出后再起播：默认画面比例 / 默认播放速度 / 记忆进度 / 片头片尾时长都按设置生效
+        viewModelScope.launch {
+            val firstPrefs = runCatching { container.videoSettingsStore.playerPrefs.first() }.getOrNull()
+            if (firstPrefs != null) {
+                _uiState.update { it.copy(prefs = firstPrefs) }
+            }
+            val request = container.pendingPlayback
+            if (request != null) {
+                container.pendingPlayback = null
+                val prefs = _uiState.value.prefs
+                _uiState.update {
+                    it.copy(
+                        resizeMode = prefs.defaultResizeMode.coerceIn(0, 2),
+                        speed = prefs.defaultSpeed,
+                    )
+                }
+                loadEpisode(request.episodeIndex, resume = true)
+            }
         }
         // 进度轮询：进度条 / 缓冲条 / 播放信息实时更新 + 周期保存继续观看
         viewModelScope.launch {
@@ -265,7 +284,9 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         autoNextJob?.cancel()
         autoNextJob = null
         saveProgress()
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            try {
             _uiState.update {
                 it.copy(
                     episodeIndex = index,
@@ -306,7 +327,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(sourceResolved = true) }
                 return@launch
             }
-            val saved = if (resume && !request.fromStart && seekToMs == null) {
+            val saved = if (state.prefs.rememberProgress && resume && !request.fromStart && seekToMs == null) {
                 runCatching {
                     store.progressList.first().firstOrNull { progress ->
                         progress.mediaType == request.mediaType.key &&
@@ -405,6 +426,19 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                     durationMs = if (canResume) saved!!.durationMs else 0L,
                 )
             }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // 播放器/服务任何初始化异常都只提示错误，绝不拖垮整个 App
+                _uiState.update {
+                    it.copy(
+                        sourceResolved = true,
+                        isBuffering = false,
+                        isPlaying = false,
+                        error = "播放初始化失败：${t.message ?: t.javaClass.simpleName}",
+                    )
+                }
+            }
         }
     }
 
@@ -469,7 +503,9 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val duration = state.durationMs
         container.applicationScope.launch {
             store.setWatched(watchedKeyFor(request.mediaType, request.tmdbId, episode.seasonNumber, episode.episodeNumber), true)
-            store.saveProgress(buildProgress(request, episode, duration, duration))
+            if (state.prefs.rememberProgress) {
+                store.saveProgress(buildProgress(request, episode, duration, duration))
+            }
         }
         lastSavedPosition = 0L
         if (sleepAtEpisodeEnd) {
@@ -516,6 +552,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveProgress() {
         val state = _uiState.value
+        if (!state.prefs.rememberProgress) return
         val request = state.request ?: return
         val episode = request.episodes.getOrNull(state.episodeIndex) ?: return
         val p = exoPlayer
@@ -709,6 +746,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         autoNextJob?.cancel()
         sleepJob?.cancel()
+        loadJob?.cancel()
         val state = _uiState.value
         val request = state.request
         if (request != null) {
@@ -716,7 +754,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             val p = exoPlayer
             val pos = p?.currentPosition?.takeIf { it > 0 } ?: state.positionMs
             val dur = p?.duration?.let { if (it != C.TIME_UNSET && it > 0) it else null } ?: state.durationMs
-            if (episode != null && (pos > 0 || dur > 0)) {
+            if (episode != null && state.prefs.rememberProgress && (pos > 0 || dur > 0)) {
                 val progress = buildProgress(request, episode, pos, dur)
                 container.applicationScope.launch { store.saveProgress(progress) }
             }
@@ -780,6 +818,16 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     var zoomOffset by remember { mutableStateOf(Offset.Zero) }
     var boxWidthPx by remember { mutableIntStateOf(1) }
     var introSkipped by remember(state.episodeIndex) { mutableStateOf(false) }
+    var showExternalPrompt by remember { mutableStateOf(false) }
+
+    // 内置播放报错且开启「播放失败自动尝试其他内核」：自动弹出是否用外部播放器打开，不让人卡在错误页
+    LaunchedEffect(state.error, state.prefs.autoFallbackKernel) {
+        if (state.error != null && state.prefs.autoFallbackKernel) {
+            showExternalPrompt = true
+        } else if (state.error == null) {
+            showExternalPrompt = false
+        }
+    }
 
     val currentPositionState = rememberUpdatedState(state.positionMs)
     val currentPlayerState = rememberUpdatedState(player)
@@ -835,6 +883,14 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 }
                 Lifecycle.Event.ON_STOP -> {
                     inPip = activity?.isInPictureInPictureMode == true
+                    // 后台音频播放关闭且没进画中画：切后台/锁屏直接暂停，不继续出声
+                    val prefsNow = currentPrefsState.value
+                    val p = currentPlayerState.value
+                    if (!prefsNow.backgroundAudio && !prefsNow.autoPip &&
+                        activity?.isInPictureInPictureMode != true && p?.isPlaying == true
+                    ) {
+                        runCatching { p.pause() }
+                    }
                 }
                 Lifecycle.Event.ON_DESTROY -> {
                     inPip = false
@@ -851,7 +907,8 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         val act = activity
         val prefsNow = currentPrefsState.value
         if (act != null && !act.isInPictureInPictureMode && currentPlayerState.value?.isPlaying == true &&
-            prefsNow.autoPip && !prefsNow.backgroundAudio && !state.exitRequested
+            // 自动画中画优先：即使旧数据里两个开关同时为 true，也优先 PiP
+            prefsNow.autoPip && !state.exitRequested
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching {
@@ -1272,20 +1329,34 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
             }
         }
 
-        // 锁屏按钮：锁后只显示此按钮
+        // 锁屏按钮：锁定后只显示此按钮（闭锁图标 + 蓝色高亮 + 已锁定提示，和解锁态的开锁图标明显区分）
         if (!pipActive && locked && lockVisible) {
-            Box(
+            Column(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 VideoGlassIconButton(
-                    systemName = "lock.open.fill",
-                    contentDescription = "解锁",
+                    systemName = "lock.fill",
+                    contentDescription = "已锁定，点击解锁",
+                    tint = SystemBlue,
                     onClick = {
                         locked = false
                         wake()
+                        showHint("已解锁")
                     },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "已锁定",
+                    color = SystemBlue,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
@@ -1519,13 +1590,14 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         .padding(start = 12.dp),
                 ) {
                     VideoGlassIconButton(
-                        systemName = "lock.fill",
+                        systemName = "lock.open.fill",
                         contentDescription = "锁定屏幕",
                         onClick = {
                             locked = true
                             controlsVisible = true
                             lockVisible = true
                             lockTick++
+                            showHint("屏幕已锁定")
                         },
                     )
                 }
@@ -1666,11 +1738,13 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         if (!pipActive && !locked && request != null && player != null && state.error == null) {
             val episode = vm.currentEpisode()
             val remaining = state.durationMs - state.positionMs
+            val skipIntroMs = state.prefs.skipIntroSec.coerceIn(5, 300) * 1000L
+            val skipOutroMs = state.prefs.skipOutroSec.coerceIn(5, 300) * 1000L
             val showSkipIntro = state.prefs.skipIntro && !introSkipped && episode != null &&
-                request.mediaType == MediaType.Tv && state.positionMs in 3000L..180_000L &&
+                request.mediaType == MediaType.Tv && state.positionMs in 3000L..maxOf(180_000L, skipIntroMs + 60_000L) &&
                 !state.ended && state.autoNextCountdown == null
             val showNextEp = episode != null && request.mediaType == MediaType.Tv &&
-                state.durationMs > 0 && remaining in 1..90_000L && vm.hasNextEpisode() &&
+                state.durationMs > 0 && remaining in 1..skipOutroMs && vm.hasNextEpisode() &&
                 !state.ended && state.autoNextCountdown == null
             if (showSkipIntro || showNextEp) {
                 Column(
@@ -1682,14 +1756,14 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (showSkipIntro) {
-                        GlassCapsuleText("跳过片头 +85s") {
-                            vm.seekBy(85_000)
+                        GlassCapsuleText("跳过片头 +${state.prefs.skipIntroSec}s") {
+                            vm.seekBy(skipIntroMs)
                             introSkipped = true
                             wake()
                         }
                     }
                     if (showNextEp) {
-                        GlassCapsuleText("下一集") {
+                        GlassCapsuleText("跳过片尾 · 下一集") {
                             vm.playNext()
                             wake()
                         }
@@ -1875,6 +1949,41 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (showExternalPrompt) {
+        AlertDialog(
+            onDismissRequest = { showExternalPrompt = false },
+            containerColor = Color(0xFF1C1C1E),
+            titleContentColor = Color.White,
+            textContentColor = Color.White.copy(alpha = 0.78f),
+            title = { Text("播放失败，是否用外部播放器打开？", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text(state.error ?: "内置播放器无法播放当前地址，可尝试用 MX Player / VLC 等外部播放器打开。", fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExternalPrompt = false
+                    val req = state.request
+                    val ep = vm.currentEpisode()
+                    val url = ep?.url?.trim().orEmpty()
+                    val title = listOf(req?.title.orEmpty(), ep?.name.orEmpty())
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    val ok = if (url.isNotEmpty()) ExternalVideoPlayer.launch(context, url, title) else false
+                    if (ok) {
+                        onBack()
+                    } else {
+                        showHint(if (url.isEmpty()) "当前内容没有外部播放地址" else "未找到可用的外部播放器")
+                    }
+                }) {
+                    Text("用外部播放器", color = SystemBlue, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExternalPrompt = false }) {
+                    Text("取消", color = Color.White.copy(alpha = 0.72f))
+                }
+            },
+        )
     }
 }
 

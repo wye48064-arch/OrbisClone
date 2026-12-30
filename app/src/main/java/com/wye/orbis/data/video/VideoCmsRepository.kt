@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.concurrent.TimeUnit
 
 data class CmsCategory(val id: String, val name: String)
 data class CmsPage(val items: List<VideoBrief>, val page: Int, val totalPages: Int)
@@ -25,6 +26,12 @@ data class CmsHomeData(val heroes: List<HeroItem>, val sections: List<VideoSecti
  */
 class VideoCmsRepository(okHttpClient: OkHttpClient) {
     private val client: OkHttpClient = okHttpClient.newBuilder().build()
+    /** 详情页「资源来源」并发搜索专用：单源最多等 5 秒，超时直接跳过不拖累其他源 */
+    private val searchClient: OkHttpClient = okHttpClient.newBuilder()
+        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
 
     suspend fun downloadSourceList(url: String): String? = VideoSourceImporter.download(client, url)
 
@@ -37,7 +44,7 @@ class VideoCmsRepository(okHttpClient: OkHttpClient) {
         return builder.build().toString()
     }
 
-    private suspend fun get(url: String?): String? = withContext(Dispatchers.IO) {
+    private suspend fun get(url: String?, httpClient: OkHttpClient = client): String? = withContext(Dispatchers.IO) {
         if (url.isNullOrBlank()) return@withContext null
         runCatching {
             val request = Request.Builder()
@@ -45,7 +52,7 @@ class VideoCmsRepository(okHttpClient: OkHttpClient) {
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) OrbisClone")
                 .header("Accept", "application/json, text/plain, */*")
                 .build()
-            client.newCall(request).execute().use { response ->
+            httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) response.body?.string() else null
             }
         }.getOrNull()
@@ -112,6 +119,18 @@ class VideoCmsRepository(okHttpClient: OkHttpClient) {
         categoryId: String = "",
         page: Int = 1,
         keyword: String = "",
+    ): CmsPage = fetchListInternal(source, categoryId, page, keyword, client)
+
+    /** 片名搜索（详情页资源来源用）：独立 5 秒超时客户端，不影响首页/列表请求 */
+    suspend fun search(source: VideoSource, keyword: String, page: Int = 1): CmsPage =
+        fetchListInternal(source, "", page, keyword, searchClient)
+
+    private suspend fun fetchListInternal(
+        source: VideoSource,
+        categoryId: String,
+        page: Int,
+        keyword: String,
+        httpClient: OkHttpClient,
     ): CmsPage {
         val params = buildMap {
             put("ac", "detail")
@@ -120,7 +139,7 @@ class VideoCmsRepository(okHttpClient: OkHttpClient) {
             if (categoryId.isNotBlank()) put("t", categoryId)
         }
         val url = buildUrl(source.api, params) ?: return CmsPage(emptyList(), page, page)
-        val root = parseObject(get(url)) ?: return CmsPage(emptyList(), page, page)
+        val root = parseObject(get(url, httpClient)) ?: return CmsPage(emptyList(), page, page)
         val list = root.array("list") ?: JsonArray()
         val items = list.mapNotNull { el ->
             if (!el.isJsonObject) null else parseBrief(el.asJsonObject, source)
@@ -151,6 +170,7 @@ class VideoCmsRepository(okHttpClient: OkHttpClient) {
             sourceId = source.id,
             sourceName = source.name,
             vodId = vodId,
+            remarks = d.str("vod_remarks", "vod_note", "vod_version"),
         )
     }
 

@@ -1,5 +1,6 @@
 package com.wye.orbis.ui
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +39,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.wye.orbis.OrbisApplication
+import com.wye.orbis.data.video.PlaybackRequest
+import com.wye.orbis.data.video.VideoPlayKernel
+import com.wye.orbis.data.video.VideoPlayerPrefs
+import com.wye.orbis.playback.ExternalVideoPlayer
 import com.wye.orbis.ui.audio.AudioCollectionScreen
 import com.wye.orbis.ui.audio.AudioListScreen
 import com.wye.orbis.ui.audio.AudioMiniPlayerOverlay
@@ -66,11 +72,38 @@ import com.wye.orbis.ui.video.VideoSettingsScreen
 import com.wye.orbis.ui.video.VideoSourcesScreen
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @Composable
 fun OrbisApp() {
     val navController = rememberNavController()
-    val app = LocalContext.current.applicationContext as OrbisApplication
+    val uiContext = LocalContext.current
+    val app = uiContext.applicationContext as OrbisApplication
+    val scope = rememberCoroutineScope()
+    // 统一播放入口：设置里选了「外部播放器」且有直链时先调起已装播放器；
+    // 没有可用外部播放器 / 当前内容无直链时 Toast 提示并回退内置 ExoPlayer 播放页
+    fun handlePlay(request: PlaybackRequest) {
+        scope.launch {
+            val prefs = runCatching { app.container.videoSettingsStore.playerPrefs.first() }
+                .getOrDefault(VideoPlayerPrefs())
+            val episode = request.episodes.getOrNull(request.episodeIndex)
+            val url = episode?.url?.trim().orEmpty()
+            if (prefs.playKernel == VideoPlayKernel.EXTERNAL) {
+                if (url.isNotEmpty()) {
+                    val title = listOf(request.title, episode?.name.orEmpty())
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    if (ExternalVideoPlayer.launch(uiContext, url, title)) return@launch
+                    Toast.makeText(uiContext, "未找到可用的外部播放器，已回退内置播放器", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(uiContext, "当前内容没有外部播放地址，已回退内置播放器", Toast.LENGTH_SHORT).show()
+                }
+            }
+            app.container.pendingPlayback = request
+            navController.navigate(Routes.VIDEO_PLAYER)
+        }
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentTab = OrbisTab.entries.firstOrNull { it.route == currentRoute }
@@ -162,10 +195,7 @@ fun OrbisApp() {
                         },
                         onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
                         onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
-                        onPlay = { request ->
-                            app.container.pendingPlayback = request
-                            navController.navigate(Routes.VIDEO_PLAYER)
-                        },
+                        onPlay = { request -> handlePlay(request) },
                     )
                 }
 
@@ -218,10 +248,8 @@ fun OrbisApp() {
                         onOpenDetail = { brief ->
                             navController.navigate(Routes.videoDetail(brief)) { launchSingleTop = true }
                         },
-                        onPlay = { request ->
-                            app.container.pendingPlayback = request
-                            navController.navigate(Routes.VIDEO_PLAYER)
-                        },
+                        onPlay = { request -> handlePlay(request) },
+                        onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
                     )
                 }
                 composable(
@@ -265,10 +293,7 @@ fun OrbisApp() {
                     VideoHistoryScreen(
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                        onPlay = { request ->
-                            app.container.pendingPlayback = request
-                            navController.navigate(Routes.VIDEO_PLAYER)
-                        },
+                        onPlay = { request -> handlePlay(request) },
                     )
                 }
                 composable(

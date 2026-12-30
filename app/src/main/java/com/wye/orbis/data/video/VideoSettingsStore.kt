@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -18,13 +20,30 @@ import javax.crypto.spec.GCMParameterSpec
 
 private val Context.videoSettingsDataStore by preferencesDataStore(name = "orbis_video_settings")
 
-/** 影库播放器可配置项（全局设置里可关/切换；均默认开启 PiP、跳过片头、自动连播） */
+/** 播放内核取值（MPV 暂不支持，仅设置页展示「即将支持」占位） */
+object VideoPlayKernel {
+    const val SYSTEM = "system"
+    const val EXTERNAL = "external"
+}
+
+/**
+ * 影库播放器可配置项（全局设置里可关/切换）：
+ * - 跳过片头 / 自动连播默认开；
+ * - 后台音频播放默认开，自动画中画默认关，两者互斥，开启自动画中画会优先走 PiP；
+ * - 默认画面比例 / 记住播放进度 / 片头片尾时长 / 默认播放速度 / 默认播放内核 / 失败自动切换内核
+ */
 data class VideoPlayerPrefs(
     val skipIntro: Boolean = true,
     val autoNext: Boolean = true,
-    val autoPip: Boolean = true,
-    /** true = 后台「听视频」模式（声音继续、画面停），false = 默认自动画中画；两者互斥，优先 PiP */
-    val backgroundAudio: Boolean = false,
+    val autoPip: Boolean = false,
+    val backgroundAudio: Boolean = true,
+    val defaultResizeMode: Int = 0,
+    val rememberProgress: Boolean = true,
+    val skipIntroSec: Int = 85,
+    val skipOutroSec: Int = 90,
+    val defaultSpeed: Float = 1f,
+    val playKernel: String = VideoPlayKernel.SYSTEM,
+    val autoFallbackKernel: Boolean = true,
 )
 
 /**
@@ -44,14 +63,28 @@ class VideoSettingsStore(private val context: Context) {
         val AUTO_NEXT = booleanPreferencesKey("player_auto_next")
         val AUTO_PIP = booleanPreferencesKey("player_auto_pip")
         val BACKGROUND_AUDIO = booleanPreferencesKey("player_background_audio")
+        val DEFAULT_RESIZE_MODE = intPreferencesKey("player_default_resize_mode")
+        val REMEMBER_PROGRESS = booleanPreferencesKey("player_remember_progress")
+        val SKIP_INTRO_SEC = intPreferencesKey("player_skip_intro_sec")
+        val SKIP_OUTRO_SEC = intPreferencesKey("player_skip_outro_sec")
+        val DEFAULT_SPEED = floatPreferencesKey("player_default_speed")
+        val PLAY_KERNEL = stringPreferencesKey("player_play_kernel")
+        val AUTO_FALLBACK_KERNEL = booleanPreferencesKey("player_auto_fallback_kernel")
     }
 
     val playerPrefs: Flow<VideoPlayerPrefs> = context.videoSettingsDataStore.data.map { prefs ->
         VideoPlayerPrefs(
             skipIntro = prefs[Keys.SKIP_INTRO] ?: true,
             autoNext = prefs[Keys.AUTO_NEXT] ?: true,
-            autoPip = prefs[Keys.AUTO_PIP] ?: true,
-            backgroundAudio = prefs[Keys.BACKGROUND_AUDIO] ?: false,
+            autoPip = prefs[Keys.AUTO_PIP] ?: false,
+            backgroundAudio = prefs[Keys.BACKGROUND_AUDIO] ?: true,
+            defaultResizeMode = (prefs[Keys.DEFAULT_RESIZE_MODE] ?: 0).coerceIn(0, 2),
+            rememberProgress = prefs[Keys.REMEMBER_PROGRESS] ?: true,
+            skipIntroSec = (prefs[Keys.SKIP_INTRO_SEC] ?: 85).coerceIn(5, 300),
+            skipOutroSec = (prefs[Keys.SKIP_OUTRO_SEC] ?: 90).coerceIn(5, 300),
+            defaultSpeed = (prefs[Keys.DEFAULT_SPEED] ?: 1f).coerceIn(0.5f, 3f),
+            playKernel = prefs[Keys.PLAY_KERNEL]?.takeIf { it == VideoPlayKernel.EXTERNAL } ?: VideoPlayKernel.SYSTEM,
+            autoFallbackKernel = prefs[Keys.AUTO_FALLBACK_KERNEL] ?: true,
         )
     }
 
@@ -61,6 +94,13 @@ class VideoSettingsStore(private val context: Context) {
             p[Keys.AUTO_NEXT] = prefs.autoNext
             p[Keys.AUTO_PIP] = prefs.autoPip
             p[Keys.BACKGROUND_AUDIO] = prefs.backgroundAudio
+            p[Keys.DEFAULT_RESIZE_MODE] = prefs.defaultResizeMode.coerceIn(0, 2)
+            p[Keys.REMEMBER_PROGRESS] = prefs.rememberProgress
+            p[Keys.SKIP_INTRO_SEC] = prefs.skipIntroSec.coerceIn(5, 300)
+            p[Keys.SKIP_OUTRO_SEC] = prefs.skipOutroSec.coerceIn(5, 300)
+            p[Keys.DEFAULT_SPEED] = prefs.defaultSpeed.coerceIn(0.5f, 3f)
+            p[Keys.PLAY_KERNEL] = prefs.playKernel
+            p[Keys.AUTO_FALLBACK_KERNEL] = prefs.autoFallbackKernel
         }
     }
 

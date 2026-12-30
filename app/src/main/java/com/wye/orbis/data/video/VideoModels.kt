@@ -59,6 +59,8 @@ data class VideoBrief(
     val sourceId: String = VideoSourceIds.TMDB,
     val sourceName: String = VideoSourceIds.TMDB_NAME,
     val vodId: String = "",
+    /** 片源备注（清晰度 / 更新集数等，苹果 CMS vod_remarks；源站没有则为空） */
+    val remarks: String = "",
 ) {
     /** 列表/收藏里的唯一 key（TMDB 条目与已导入片源条目不会互相覆盖） */
     val sourceKey: String get() = "$sourceId:${mediaType.key}:$tmdbId"

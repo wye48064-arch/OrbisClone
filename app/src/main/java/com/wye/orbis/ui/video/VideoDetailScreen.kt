@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -80,15 +82,19 @@ import com.wye.orbis.data.video.VideoBrief
 import com.wye.orbis.data.video.VideoCast
 import com.wye.orbis.data.video.VideoDetail
 import com.wye.orbis.data.video.VideoFavorite
+import com.wye.orbis.data.video.VideoSource
 import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.data.video.VideoMetadata
 import com.wye.orbis.data.video.VideoMetadataEnricher
 import com.wye.orbis.data.video.VideoSourceIds
+import com.wye.orbis.data.video.VideoSourceSearchCache
+import com.wye.orbis.data.video.VideoSourceSearchRow
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.episodeWatchedKey
 import com.wye.orbis.data.video.imageUrl
 import com.wye.orbis.data.video.movieWatchedKey
 import com.wye.orbis.data.video.showWatchedKey
+import com.wye.orbis.data.video.videoSourceMatchScore
 import com.wye.orbis.ui.components.GlassMenuEntry
 import com.wye.orbis.ui.components.GlassPopupMenu
 import com.wye.orbis.ui.theme.LabelPrimary
@@ -98,12 +104,16 @@ import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.icons.SfIcon
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 媒体信息卡一行（视频 / 音频轨道），只有接了播放源读到 Media3 轨道后才会有数据 */
 data class MediaTrackRow(val label: String, val value: String)
@@ -112,6 +122,11 @@ data class MediaTrackRow(val label: String, val value: String)
 data class MediaInfoCards(
     val video: List<MediaTrackRow> = emptyList(),
     val audio: List<MediaTrackRow> = emptyList(),
+)
+
+private data class SourceSearchOutcome(
+    val result: VideoBrief?,
+    val cacheable: Boolean,
 )
 
 data class VideoDetailUiState(
@@ -129,6 +144,11 @@ data class VideoDetailUiState(
     val progress: WatchProgress? = null,
     val mediaInfo: MediaInfoCards? = null,
     val metadata: VideoMetadata? = null,
+    /** TMDB 详情页「资源来源」：已导入第三方源数量 / 搜索进度 / 搜到一个先显示一个的结果 */
+    val importedSourcesCount: Int = 0,
+    val sourceSearchRows: List<VideoSourceSearchRow> = emptyList(),
+    val sourceSearchLoading: Boolean = false,
+    val sourceSearchFinished: Boolean = false,
 )
 
 class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle) : AndroidViewModel(app) {
@@ -144,8 +164,20 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
 
     private val _uiState = MutableStateFlow(VideoDetailUiState())
     val uiState: StateFlow<VideoDetailUiState> = _uiState.asStateFlow()
+    private var sourceSearchJob: Job? = null
+    private var sourceSearchSignature: String? = null
 
     init {
+        viewModelScope.launch {
+            container.videoSourceStore.state.collect { src ->
+                val imported = src.imported
+                _uiState.update { it.copy(importedSourcesCount = imported.size) }
+                val d = _uiState.value.detail
+                if (sourceId == VideoSourceIds.TMDB && d != null) {
+                    startSourceSearch(d, imported)
+                }
+            }
+        }
         viewModelScope.launch {
             container.videoSettingsStore.settings.collect { cfg ->
                 _uiState.update { it.copy(imageBase = cfg.imageBase) }
@@ -218,6 +250,11 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 )
             }
             if (mediaType == MediaType.Tv && initialSeason != null) loadSeason(initialSeason)
+            if (!detail.isCms) {
+                val imported = container.videoSourceStore.snapshot().imported
+                _uiState.update { it.copy(importedSourcesCount = imported.size) }
+                startSourceSearch(detail, imported)
+            }
             if (detail.isCms) {
                 // 先展示片源数据，再后台补 TMDB 横版背景 / 剧照 / 演员头像 / 简介空缺；不覆盖线路与集数
                 viewModelScope.launch {
@@ -238,6 +275,101 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 }
             }
         }
+    }
+
+    /**
+     * TMDB 详情页「资源来源」：在所有已导入第三方源里并发搜索片名（+年份），单源 5 秒超时跳过；
+     * 每搜到一个立即更新列表（先显示先到的），结果按匹配分排序并写入内存缓存，重复进详情不重复请求。
+     */
+    private fun startSourceSearch(detail: VideoDetail, imported: List<VideoSource>) {
+        val signature = imported.joinToString("|") { "${it.id}:${it.api}" }
+        if (signature == sourceSearchSignature) return
+        sourceSearchSignature = signature
+        sourceSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                importedSourcesCount = imported.size,
+                sourceSearchRows = emptyList(),
+                sourceSearchLoading = imported.isNotEmpty(),
+                sourceSearchFinished = imported.isEmpty(),
+            )
+        }
+        if (imported.isEmpty()) return
+        val title = detail.title
+        val year = detail.year
+        sourceSearchJob = viewModelScope.launch {
+            coroutineScope {
+                imported.forEach { source ->
+                    launch {
+                        val cacheKey = VideoSourceSearchCache.key(title, year, source)
+                        val cached = VideoSourceSearchCache.get(cacheKey)
+                        val result: VideoBrief? = if (cached != null) {
+                            cached.second
+                        } else {
+                            val outcome = withTimeoutOrNull(5_200L) {
+                                try {
+                                    SourceSearchOutcome(searchBestInSource(source, title, year), cacheable = true)
+                                } catch (c: CancellationException) {
+                                    throw c
+                                } catch (t: Throwable) {
+                                    SourceSearchOutcome(null, cacheable = false)
+                                }
+                            }
+                            if (outcome != null) {
+                                if (outcome.cacheable) VideoSourceSearchCache.put(cacheKey, outcome.result)
+                                outcome.result
+                            } else {
+                                null
+                            }
+                        }
+                        if (result != null) {
+                            val score = videoSourceMatchScore(title, year, result)
+                            val row = VideoSourceSearchRow(
+                                sourceId = source.id,
+                                sourceName = source.name,
+                                brief = result,
+                                matchScore = score,
+                            )
+                            _uiState.update { st ->
+                                val rows = (st.sourceSearchRows.filterNot { it.sourceId == source.id } + row)
+                                    .sortedWith(
+                                        compareByDescending<VideoSourceSearchRow> { it.matchScore }
+                                            .thenBy { it.sourceName },
+                                    )
+                                st.copy(sourceSearchRows = rows)
+                            }
+                        }
+                    }
+                }
+            }
+            _uiState.update { it.copy(sourceSearchLoading = false, sourceSearchFinished = true) }
+        }
+    }
+
+    /** 在单个第三方源里搜片名：先完整片名，没命中再尝试去掉副标题/标点后的简化片名 */
+    private suspend fun searchBestInSource(source: VideoSource, title: String, year: String): VideoBrief? {
+        val repo = container.videoCmsRepository
+        val queries = LinkedHashSet<String>()
+        val trimmed = title.trim()
+        if (trimmed.isNotEmpty()) queries.add(trimmed)
+        val simplified = title.replace(Regex("[\\s:：·\\-—–_/\\\\|（(\\[【].*$"), "").trim()
+        if (simplified.isNotEmpty() && simplified != trimmed) queries.add(simplified)
+        var best: VideoBrief? = null
+        var bestScore = Int.MIN_VALUE
+        for (query in queries) {
+            val items = repo.search(source, keyword = query, page = 1).items
+            var found = false
+            items.forEach { brief ->
+                val score = videoSourceMatchScore(title, year, brief)
+                if (score > bestScore) {
+                    bestScore = score
+                    best = brief
+                    found = true
+                }
+            }
+            if (found) break
+        }
+        return best
     }
 
     private fun loadSeason(seasonNumber: Int) {
@@ -422,7 +554,19 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 playLines = d.playLines,
             )
         } else {
-            val ep = TvEpisode(0, 0, d.title, d.overview, d.backdropPath, d.runtimeMinutes, d.releaseDate, d.score)
+            val movieLine = d.playLines.firstOrNull()
+            val movieUrl = movieLine?.episodes?.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+            val ep = TvEpisode(
+                seasonNumber = 0,
+                episodeNumber = 0,
+                name = d.title,
+                overview = d.overview,
+                stillPath = d.backdropPath,
+                runtime = d.runtimeMinutes,
+                airDate = d.releaseDate,
+                score = d.score,
+                url = movieUrl,
+            )
             PlaybackRequest(
                 mediaType = mediaType,
                 tmdbId = tmdbId,
@@ -435,6 +579,7 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 fromStart = fromStart,
                 sourceId = d.sourceId,
                 vodId = d.vodId,
+                playLines = d.playLines,
             )
         }
     }
@@ -484,6 +629,7 @@ fun VideoDetailScreen(
     onOpenSettings: () -> Unit,
     onOpenDetail: (VideoBrief) -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
+    onOpenSources: () -> Unit,
 ) {
     val vm: VideoDetailViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -587,6 +733,16 @@ fun VideoDetailScreen(
                                     items = detail.similar,
                                     imageBase = state.imageBase,
                                     onOpenDetail = onOpenDetail,
+                                )
+                            }
+                            if (!detail.isCms) {
+                                SourceResourcesSection(
+                                    importedCount = state.importedSourcesCount,
+                                    loading = state.sourceSearchLoading,
+                                    finished = state.sourceSearchFinished,
+                                    rows = state.sourceSearchRows,
+                                    onOpenSource = onOpenDetail,
+                                    onOpenSources = onOpenSources,
                                 )
                             }
                             ExternalLinksRow(detail)
@@ -1308,6 +1464,158 @@ private fun CastSection(cast: List<VideoCast>, imageBase: String) {
                 }
             }
         }
+    }
+}
+
+/* ------------------------------ 资源来源（TMDB 详情页聚合已导入第三方源） ------------------------------ */
+
+@Composable
+private fun SourceResourcesSection(
+    importedCount: Int,
+    loading: Boolean,
+    finished: Boolean,
+    rows: List<VideoSourceSearchRow>,
+    onOpenSource: (VideoBrief) -> Unit,
+    onOpenSources: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
+        SectionHeader(title = "资源来源")
+        Spacer(Modifier.height(10.dp))
+        when {
+            importedCount == 0 -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceElevated.copy(alpha = 0.55f))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "导入片源后可在此查看资源",
+                        color = LabelSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "导入片源",
+                        color = SystemBlue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(SystemBlue.copy(alpha = 0.16f))
+                            .clickable(onClick = onOpenSources)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            rows.isNotEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rows.forEach { row ->
+                        SourceResourceRow(row = row, onClick = { onOpenSource(row.brief) })
+                    }
+                    if (loading) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                color = LabelSecondary,
+                                strokeWidth = 1.6.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在搜索其他片源…", color = LabelSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            loading -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = LabelSecondary,
+                        strokeWidth = 1.8.dp,
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text("正在搜索已导入的片源…", color = LabelSecondary, fontSize = 13.sp)
+                }
+            }
+            finished -> {
+                Text(
+                    text = "已导入源中暂无资源",
+                    color = LabelSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceResourceRow(
+    row: VideoSourceSearchRow,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceElevated.copy(alpha = 0.55f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = row.sourceName,
+                color = SystemBlue,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = row.brief.title,
+                color = LabelPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = listOfNotNull(
+                row.brief.year.takeIf { it.isNotBlank() },
+                row.brief.remarks.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = meta,
+                    color = LabelSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        SfIcon(
+            systemName = "chevron.right",
+            contentDescription = null,
+            tint = LabelSecondary,
+            size = 13.dp,
+        )
     }
 }
 

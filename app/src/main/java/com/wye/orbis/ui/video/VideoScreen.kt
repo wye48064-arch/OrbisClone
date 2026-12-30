@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -568,241 +569,151 @@ private fun SourceSwitcherCapsule(
     val imported = state.importedSources
     val showImportEntry = imported.isEmpty()
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    val density = LocalDensity.current
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 顶部 3 个固定项(132) + 底部片源管理(44) + 两条分隔线(约14) + 容器上下留白(12)
-    val fixedChrome = 202.dp
-    // 菜单整体高度上限 = 屏幕高度 60%，列表区吃掉固定项以外的剩余空间
-    val menuMaxHeight = screenHeight * 0.6f
-    val sourceListMaxHeight = (menuMaxHeight - fixedChrome - 12.dp).coerceAtLeast(0.dp)
-    val sourceRowCount = 1 + imported.size + (if (showImportEntry) 1 else 0)
-    val sourceListHeight = minOf(44.dp * sourceRowCount, sourceListMaxHeight)
+    // GlasmioMenu 内容高度由默认项高度推导：固定 4 项（刷新/资源库/观看记录/片源管理，各 44dp）
+    // + 分隔线区域 8.5dp + 玻璃上下内边距 20dp = 204.5dp；其余留给可滚动的源列表。
+    // 用 heightOverride 把整个菜单高度限制在屏高 60% 以内，源多时只滚动中间列表。
+    val menuFixedChrome = 204.5.dp
+    val sourceListMaxHeight = (screenHeight * 0.6f - menuFixedChrome).coerceAtLeast(44.dp)
+    val sourceListCount = 1 + imported.size + (if (showImportEntry) 1 else 0)
+    val sourceListHeight = minOf(44.dp * sourceListCount, sourceListMaxHeight)
+    val menuHeight = menuFixedChrome + sourceListHeight
+    val itemCount = 3 + 1 + imported.size + (if (showImportEntry) 1 else 0) + 1
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val progress = remember { Animatable(0f) }
-    var visible by remember { mutableStateOf(false) }
-
-    fun close() {
-        onExpandedChange(false)
-    }
-
-    fun closeThenNavigate(action: () -> Unit) {
-        close()
-        scope.launch {
-            delay(220)
-            action()
-        }
-    }
 
     LaunchedEffect(expanded) {
         if (expanded) {
-            visible = true
-            progress.animateTo(1f, tween(200))
-            delay(60)
+            // 等菜单内容完成布局后，把当前源滚到列表可见区域
+            delay(160)
             val selectedIndex = if (state.selectedSourceId == VideoSourceIds.TMDB) {
                 0
             } else {
                 1 + imported.indexOfFirst { it.id == state.selectedSourceId }.coerceAtLeast(0)
             }
-            runCatching { listState.scrollToItem(selectedIndex.coerceIn(0, (sourceRowCount - 1).coerceAtLeast(0))) }
-        } else if (visible) {
-            progress.animateTo(0f, tween(200))
-            visible = false
+            runCatching {
+                listState.scrollToItem(selectedIndex.coerceIn(0, (sourceListCount - 1).coerceAtLeast(0)))
+            }
         }
     }
 
-    Box {
-        GlasmioButton(onClick = { onExpandedChange(!expanded) }) {
-            SfIcon(
-                systemName = "film",
-                contentDescription = null,
-                tint = Color.White,
-                size = 15.dp,
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = state.selectedSourceName,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(3.dp))
-            SfIcon(
-                systemName = "chevron.down",
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.72f),
-                size = 10.dp,
-            )
-        }
-        if (visible) {
-            val edgePx = with(density) { 12.dp.roundToPx() }
-            val gapPx = with(density) { 6.dp.roundToPx() }
-            val bottomInsetPx = with(density) { bottomInset.roundToPx() }
-            // 悬浮底栏高度约 70dp + 与底栏留 8dp，换源菜单底部不能压住底栏
-            val bottomBarPx = with(density) { 78.dp.roundToPx() }
-            val positionProvider = remember(edgePx, gapPx, bottomInsetPx, bottomBarPx) {
-                object : PopupPositionProvider {
-                    override fun calculatePosition(
-                        anchorBounds: IntRect,
-                        windowSize: IntSize,
-                        layoutDirection: LayoutDirection,
-                        popupContentSize: IntSize,
-                    ): IntOffset {
-                        val maxX = (windowSize.width - popupContentSize.width - edgePx).coerceAtLeast(edgePx)
-                        val x = anchorBounds.left.coerceIn(edgePx, maxX)
-                        val bottomLimit = windowSize.height - bottomInsetPx - bottomBarPx - edgePx
-                        val below = anchorBounds.bottom + gapPx
-                        val above = anchorBounds.top - popupContentSize.height - gapPx
-                        val y = if (below + popupContentSize.height <= bottomLimit) {
-                            below
-                        } else if (above >= edgePx) {
-                            above
-                        } else {
-                            (bottomLimit - popupContentSize.height).coerceAtLeast(edgePx)
-                        }
-                        return IntOffset(x, y)
-                    }
-                }
+    GlasmioMenu(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        itemCount = itemCount,
+        heightOverride = menuHeight,
+        anchor = { open ->
+            GlasmioButton(onClick = open) {
+                SfIcon(
+                    systemName = "film",
+                    contentDescription = null,
+                    tint = Color.White,
+                    size = 15.dp,
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = state.selectedSourceName,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(3.dp))
+                SfIcon(
+                    systemName = "chevron.down",
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.72f),
+                    size = 10.dp,
+                )
             }
-            Popup(
-                popupPositionProvider = positionProvider,
-                onDismissRequest = { close() },
-                properties = PopupProperties(focusable = true),
-            ) {
-                val shape = RoundedCornerShape(16.dp)
-                val a = progress.value
-                Column(
-                    modifier = Modifier
-                        .width(236.dp)
-                        .graphicsLayer {
-                            val s = 0.9f + 0.1f * a
-                            scaleX = s
-                            scaleY = s
-                            alpha = a
-                            transformOrigin = TransformOrigin(0f, 0f)
-                        }
-                        .shadow(16.dp, shape, clip = false)
-                        .clip(shape)
-                        .background(
-                            Brush.verticalGradient(listOf(Color(0xE629292B), Color(0xE21B1B1D))),
-                        )
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
-                        .padding(vertical = 6.dp),
-                ) {
-                    SourceMenuRow("刷新首页", "arrow.clockwise") {
+        },
+    ) { backdrop, close ->
+        // 进内页前先完整关闭菜单，避免菜单残影被带进新页面
+        fun closeThenNavigate(action: () -> Unit) {
+            close()
+            onExpandedChange(false)
+            scope.launch {
+                delay(300)
+                action()
+            }
+        }
+        // 顶部三项固定不滚动
+        GlasmioMenuItem(
+            "刷新首页",
+            {
+                close()
+                onRefresh()
+            },
+            systemName = "arrow.clockwise",
+            backdrop = backdrop,
+        )
+        GlasmioMenuItem(
+            "资源库",
+            { closeThenNavigate(onOpenLibrary) },
+            systemName = "square.grid.2x2",
+            backdrop = backdrop,
+        )
+        GlasmioMenuItem(
+            "观看记录",
+            { closeThenNavigate(onOpenHistory) },
+            systemName = "clock.arrow.circlepath",
+            backdrop = backdrop,
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .height(0.5.dp)
+                .background(Color.White.copy(alpha = 0.16f)),
+        )
+        // 只有源列表区域上下滚动；LazyColumn 只组合可见项，高度受屏高 60% 上限约束
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = sourceListMaxHeight)
+                .height(sourceListHeight),
+        ) {
+            item(key = "source-tmdb") {
+                GlasmioMenuItem(
+                    VideoSourceIds.TMDB_NAME,
+                    {
                         close()
-                        onRefresh()
-                    }
-                    SourceMenuRow("资源库", "square.grid.2x2") {
-                        closeThenNavigate(onOpenLibrary)
-                    }
-                    SourceMenuRow("观看记录", "clock.arrow.circlepath") {
-                        closeThenNavigate(onOpenHistory)
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 3.dp)
-                            .height(0.5.dp)
-                            .background(Color.White.copy(alpha = 0.16f)),
+                        onSelectSource(VideoSourceIds.TMDB)
+                    },
+                    systemName = if (state.selectedSourceId == VideoSourceIds.TMDB) "checkmark" else "film",
+                    backdrop = backdrop,
+                )
+            }
+            itemsIndexed(imported, key = { _, source -> "source-${source.id}" }) { _, source ->
+                GlasmioMenuItem(
+                    source.name,
+                    {
+                        close()
+                        onSelectSource(source.id)
+                    },
+                    systemName = if (state.selectedSourceId == source.id) "checkmark" else "film",
+                    backdrop = backdrop,
+                )
+            }
+            if (showImportEntry) {
+                item(key = "source-import") {
+                    GlasmioMenuItem(
+                        "导入片源…",
+                        { closeThenNavigate(onOpenSources) },
+                        systemName = "square.and.arrow.down",
+                        backdrop = backdrop,
                     )
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = sourceListMaxHeight)
-                            .height(sourceListHeight),
-                    ) {
-                        item(key = "source-tmdb") {
-                            SourceMenuRow(
-                                label = VideoSourceIds.TMDB_NAME,
-                                icon = "film",
-                                selected = state.selectedSourceId == VideoSourceIds.TMDB,
-                                showCheck = state.selectedSourceId == VideoSourceIds.TMDB,
-                            ) {
-                                close()
-                                onSelectSource(VideoSourceIds.TMDB)
-                            }
-                        }
-                        itemsIndexed(imported, key = { _, source -> "source-${source.id}" }) { _, source ->
-                            SourceMenuRow(
-                                label = source.name,
-                                icon = "film",
-                                selected = state.selectedSourceId == source.id,
-                                showCheck = state.selectedSourceId == source.id,
-                            ) {
-                                close()
-                                onSelectSource(source.id)
-                            }
-                        }
-                        if (showImportEntry) {
-                            item(key = "source-import") {
-                                SourceMenuRow("导入片源…", "square.and.arrow.down") {
-                                    closeThenNavigate(onOpenSources)
-                                }
-                            }
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 3.dp)
-                            .height(0.5.dp)
-                            .background(Color.White.copy(alpha = 0.16f)),
-                    )
-                    SourceMenuRow("片源管理", "slider.horizontal.3") {
-                        closeThenNavigate(onOpenSources)
-                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SourceMenuRow(
-    label: String,
-    icon: String,
-    selected: Boolean = false,
-    showCheck: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .scaleClickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SfIcon(
-            systemName = icon,
-            contentDescription = null,
-            tint = if (selected) Color.White else Color.White.copy(alpha = 0.82f),
-            size = 15.dp,
+        // 底部固定入口
+        GlasmioMenuItem(
+            "片源管理",
+            { closeThenNavigate(onOpenSources) },
+            systemName = "slider.horizontal.3",
+            backdrop = backdrop,
         )
-        Spacer(Modifier.width(9.dp))
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (showCheck) {
-            Spacer(Modifier.width(6.dp))
-            SfIcon(
-                systemName = "checkmark",
-                contentDescription = "当前数据源",
-                tint = Color(0xFF0A84FF),
-                size = 14.dp,
-            )
-        }
     }
 }/* ------------------------------ 主色提取 ------------------------------ */
 
@@ -959,14 +870,30 @@ private fun HeroCarousel(
         val loader = context.imageLoader
         indices.forEach { idx ->
             val hero = heroes[idx]
-            val url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
-            if (url != null) {
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .size(targetWidth, targetHeight)
-                        .build(),
-                )
+            val posterOnly = hero.brief.sourceId != VideoSourceIds.TMDB &&
+                hero.brief.backdropPath.isNullOrBlank()
+            if (posterOnly) {
+                // 第三方源无横版背景：按原图尺寸预加载竖版海报（不按小控件下采样）
+                val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
+                val posterUrl = if (!rawPoster.isNullOrBlank()) cmsPosterUrlCandidates(rawPoster).firstOrNull() else null
+                if (posterUrl != null) {
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(posterUrl)
+                            .size(Size.ORIGINAL)
+                            .build(),
+                    )
+                }
+            } else {
+                val url = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
+                if (url != null) {
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(targetWidth, targetHeight)
+                            .build(),
+                    )
+                }
             }
             val logoUrl = imageUrl(imageBase, "w500", hero.logoPath)
             if (logoUrl != null) {
@@ -1019,19 +946,28 @@ private fun HeroCarousel(
             ) {
                 val pageWidthPx = constraints.maxWidth.toFloat()
                 val isThirdParty = hero.brief.sourceId != VideoSourceIds.TMDB
-                // 背景图：1.3 倍屏宽（requiredWidth 不受父约束截断，超出部分由页面 clipToBounds 裁掉）防止视差移动露边；
-                // Crop + TopCenter 保住横版 backdrop 的人物上中部；只有背景图带视差 graphicsLayer，
-                // 全程 alpha=1、不做缩放或淡入，前景文字层完全不动额外位移
+                val posterOnly = isThirdParty && hero.brief.backdropPath.isNullOrBlank()
+                // 背景图：
+                // - TMDB 横版背景（含补全到横版背景的第三方源）：保持 1.3 倍屏宽 + 0.3 净视差不变；
+                // - 第三方源只有竖版海报：海报宽度 = 屏宽，高度按 2:3 原始比例自然延伸到底部 Hero 外（由页面
+                //   clipToBounds 裁切 + 底部氛围渐变淡出融入下方背景），视差净位移收到 0.15（translationX 0.85 倍）。
+                // 背景净位移 = 页面滑动距离 × 系数：页面自身已随 Pager 移动 (page-pos)*屏宽，
+                // 这里反向补 (1-系数) 倍形成视差；换源菜单展开时暂停视差位移
+                val bgWidthFactor = if (posterOnly) 1f else 1.3f
+                val bgHeightModifier = if (posterOnly) {
+                    Modifier.requiredHeight(maxWidth * 1.5f)
+                } else {
+                    Modifier.fillMaxHeight()
+                }
+                val parallaxFactor = if (posterOnly) 0.85f else 0.7f
                 Box(
                     modifier = Modifier
-                        .requiredWidth(maxWidth * 1.3f)
-                        .fillMaxHeight()
+                        .requiredWidth(maxWidth * bgWidthFactor)
+                        .then(bgHeightModifier)
                         .align(Alignment.TopCenter)
                         .graphicsLayer {
-                            // 背景净位移 = 页面滑动距离 × 0.3（同向）：页面自身已随 Pager 移动 (page-pos)*屏宽，
-                            // 这里反向补 0.7 倍，使背景只走了 0.3 倍距离，形成视差；换源菜单展开时暂停视差位移
                             val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                            translationX = if (menuOpenState.value) 0f else 0.7f * (pos - page) * pageWidthPx
+                            translationX = if (menuOpenState.value) 0f else parallaxFactor * (pos - page) * pageWidthPx
                         }
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
@@ -1039,7 +975,7 @@ private fun HeroCarousel(
                             // 仅底部一小段平滑收透明，消除图片底边与整页氛围背景之间的硬边；
                             // 不压暗画面主体，避免下半截糊成色块
                             drawRect(
-                                brush = heroFadeMaskBrush(0.92f),
+                                brush = heroFadeMaskBrush(if (posterOnly) 0.72f else 0.92f),
                                 blendMode = BlendMode.DstIn,
                             )
                         },
@@ -1047,9 +983,9 @@ private fun HeroCarousel(
                     val bgUrl = imageUrl(imageBase, "w1280", hero.brief.backdropPath ?: hero.brief.posterPath)
                     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0C))) {
                         val backdrop = hero.brief.backdropPath
-                        if (isThirdParty && backdrop.isNullOrBlank()) {
-                            // 第三方源暂无 TMDB 横版背景：用补全到/源站的竖版海报全屏兜底（不模糊、不做小卡），
-                            // 大图候选 + Size.ORIGINAL + FilterQuality.High，Crop + TopCenter 与 TMDB 保持同一布局
+                        if (posterOnly) {
+                            // 第三方源暂无 TMDB 横版背景：竖版海报按屏宽 × 2:3 顶部对齐完整展示（不放大裁切成一条），
+                            // 大图候选 + Size.ORIGINAL + FilterQuality.High，下半部分交给氛围渐变淡入背景
                             val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
                             if (!rawPoster.isNullOrBlank()) {
                                 CmsPosterImage(
