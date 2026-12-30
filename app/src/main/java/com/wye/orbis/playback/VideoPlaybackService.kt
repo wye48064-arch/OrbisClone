@@ -23,6 +23,8 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.wye.orbis.CrashLogger
 import com.wye.orbis.MainActivity
 import com.wye.orbis.R
@@ -38,6 +40,7 @@ object PipController {
     var onUserLeaveHint: (() -> Unit)? = null
 }
 
+@OptIn(UnstableApi::class)
 object VideoPlaybackHolder {
     @Volatile
     var player: ExoPlayer? = null
@@ -55,7 +58,14 @@ object VideoPlaybackHolder {
         player?.let { return it }
         synchronized(this) {
             player?.let { return it }
-            val exo = ExoPlayer.Builder(context.applicationContext)
+            // API 37 AVD 的 goldfish H.264 解码器会在首帧失败。实体设备保留 Media3 默认顺序。
+            val renderers = DefaultRenderersFactory(context.applicationContext)
+                .setEnableDecoderFallback(true)
+                .setMediaCodecSelector { type, secure, tunneling ->
+                    MediaCodecSelector.DEFAULT.getDecoderInfos(type, secure, tunneling)
+                        .sortedBy { it.name == "c2.goldfish.h264.decoder" }
+                }
+            val exo = ExoPlayer.Builder(context.applicationContext, renderers)
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
                 .build()
             player = exo

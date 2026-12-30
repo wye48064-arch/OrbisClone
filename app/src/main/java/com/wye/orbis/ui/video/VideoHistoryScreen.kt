@@ -32,7 +32,7 @@ import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import kotlinx.coroutines.flow.flowOf
 
 /** 影库观看记录：读取本地全部进度，点击卡片直接续播 */
@@ -47,7 +47,7 @@ fun VideoHistoryScreen(
     val progressList by app.container.videoLibraryStore.progressList
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(Modifier.fillMaxSize().background(PureBlack)) {

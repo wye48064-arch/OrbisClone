@@ -57,7 +57,7 @@ import com.wye.orbis.ui.theme.LabelTertiary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,7 +126,7 @@ fun VideoSearchScreen(
         keyboard?.show()
     }
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(Modifier.fillMaxSize().background(PureBlack).imePadding()) {

@@ -57,7 +57,7 @@ fun AudioScreen(
     val app = context.applicationContext as OrbisApplication
     val vm: AudioViewModel = viewModel()
     val playback = remember { app.container.musicPlayback }
-    var page by remember { mutableStateOf(AudioPage.Recommended) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AudioPage.Recommended) }
 
     val playAndOpen: (List<MusicTrack>, Int) -> Unit = { tracks, index ->
         if (tracks.isNotEmpty()) {

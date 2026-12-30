@@ -3,9 +3,28 @@ package com.wye.orbis.ui.components
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+
+val LocalPageOverlay = compositionLocalOf<@Composable BoxScope.() -> Unit> { {} }
+
+@Composable
+fun PageGlassHost(
+    modifier: Modifier,
+    sampledContent: @Composable BoxScope.() -> Unit,
+    overlayContent: @Composable BoxScope.() -> Unit,
+) {
+    GlasmioBackdropHost(
+        modifier = modifier,
+        sampledContent = { sampledContent() },
+        overlayContent = {
+            overlayContent()
+            LocalPageOverlay.current.invoke(this)
+        },
+    )
+}
 
 /**
  * 骨架阶段页面统一套一层 Glasmio 玻璃宿主：
@@ -18,6 +37,6 @@ fun OrbisGlassPage(content: @Composable BoxScope.() -> Unit) {
     GlasmioBackdropHost(
         sampledColor = PureBlack,
         modifier = Modifier.fillMaxSize(),
-        overlayContent = { content() },
+        overlayContent = { content(); LocalPageOverlay.current.invoke(this) },
     )
 }

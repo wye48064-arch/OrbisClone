@@ -10,6 +10,7 @@ import com.wye.orbis.data.audio.MusicSourceConfig
 import com.wye.orbis.data.audio.MusicTrack
 import com.wye.orbis.data.audio.PlaceholderMusic
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +47,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     private val _explore = MutableStateFlow(ExploreUiState())
     val explore: StateFlow<ExploreUiState> = _explore.asStateFlow()
 
+    private var homeJob: Job? = null
     private var searchJob: Job? = null
 
     init {
@@ -53,13 +55,14 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             container.musicSourceStore.sources.collectLatest {
                 refreshHome()
-                refreshLibraryPlaylists()
+                if (_explore.value.query.isNotBlank()) onQueryChange(_explore.value.query)
             }
         }
     }
 
     fun refreshHome() {
-        viewModelScope.launch {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
             _homeLoading.value = true
             val loaded = runCatching { repository.loadHome() }.getOrElse {
                 PlaceholderMusic.home.copy(
@@ -67,22 +70,14 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
                     message = "加载失败：${it.message ?: "未知错误"}，已用占位版式展示",
                 )
             }
+            ensureActive()
             _home.value = loaded
+            _libraryPlaylists.value = loaded.playlists
             _homeLoading.value = false
         }
     }
 
-    private fun refreshLibraryPlaylists() {
-        viewModelScope.launch {
-            _libraryPlaylists.value = runCatching { repository.loadSourcePlaylists() }
-                .getOrDefault(PlaceholderMusic.playlists)
-        }
-    }
-
-    fun refreshAll() {
-        refreshHome()
-        refreshLibraryPlaylists()
-    }
+    fun refreshAll() = refreshHome()
 
     fun onQueryChange(query: String) {
         _explore.update { it.copy(query = query) }
@@ -95,6 +90,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
             delay(320)
             _explore.update { it.copy(searching = true, error = null) }
             val result = runCatching { repository.search(query).getOrThrow() }
+            ensureActive()
             if (_explore.value.query == query) {
                 result.onSuccess { list ->
                     _explore.update { it.copy(searching = false, results = list, error = null) }

@@ -17,3 +17,13 @@
   - 内容超过 `maxHeight`（默认 340dp）时内部可上下滑动。
 - 用法：放进包住触发按钮的 `Box` 中，传 `expanded / onDismissRequest / List<GlassMenuEntry>`。
 - 约束：不要用它替代页面转场；菜单展开期间如页面有自动轮播，应暂停自动翻页。
+
+
+### PageGlassHost 和 OrbisGlassPage
+
+- 每个内容页复用同一个玻璃采样层，悬浮底栏和迷你播放器通过 LocalPageOverlay 显示。
+- 视频播放和阅读使用独立的沉浸布局。PlayerView 不放入采样层，简介从顶部片名或更多菜单打开。
+
+### OrbisDialog
+
+- 使用半透明深色面板、细描边、圆角和缩放动画。面板只合成静态背景，支持滚动和系统返回。

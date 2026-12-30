@@ -104,6 +104,8 @@ class VideoSettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onSkipIntroChange(value: Boolean) = updatePlayerPrefs { it.copy(skipIntro = value) }
+    fun onKeepStatusChange(value: Boolean) = updatePlayerPrefs { it.copy(keepStatus = value) }
+    fun onAutoSwitchSourceChange(value: Boolean) = updatePlayerPrefs { it.copy(autoSwitchSource = value) }
     fun onAutoNextChange(value: Boolean) = updatePlayerPrefs { it.copy(autoNext = value) }
     fun onRememberProgressChange(value: Boolean) = updatePlayerPrefs { it.copy(rememberProgress = value) }
     fun onDefaultResizeModeChange(value: Int) = updatePlayerPrefs { it.copy(defaultResizeMode = value.coerceIn(0, 2)) }
@@ -333,6 +335,8 @@ fun VideoSettingsScreen(onBack: () -> Unit, showDataSource: Boolean = true) {
                 selected = state.playerPrefs.defaultSpeed,
                 onSelect = vm::onDefaultSpeedChange,
             )
+            PlayerPrefSwitch("常驻播放状态", "隐藏控件时仍显示时间、应用网速、片名和电量", state.playerPrefs.keepStatus, vm::onKeepStatusChange)
+            PlayerPrefSwitch("播放失败自动换源", "播放出错或持续缓冲时，最多尝试三个候选资源", state.playerPrefs.autoSwitchSource, vm::onAutoSwitchSourceChange)
             PlayerPrefSwitch("跳过片头", "播放开始 3 分钟内右下角显示「跳过片头」胶囊，可跳过设定时长", state.playerPrefs.skipIntro, vm::onSkipIntroChange)
             PlayerOptionRow(
                 label = "片头时长",

@@ -45,7 +45,7 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SystemBlue
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.launch
 
@@ -79,9 +79,9 @@ fun AudioCollectionScreen(
     val likedIds by libraryStore.likedIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val currentTrack by playback.queueManager.currentTrack.collectAsStateWithLifecycle()
     val accent = rememberAccentColor(collection?.coverUrl, seedFor(collection?.id ?: id))
-    val label = if (kind == "album") "专辑" else "歌单"
+    val label = when (kind) { "artist" -> "艺人"; "album" -> "专辑"; else -> "歌单" }
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             // 封面取色氛围：从顶部主色连续渐变到纯黑，中间不切层，避免出现横线断层

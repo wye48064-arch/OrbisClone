@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.wye.orbis.ui.components.OrbisDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -257,7 +257,7 @@ fun AudioSourcesScreen(
 
     // 导入方式选择
     if (showMethodDialog) {
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = { showMethodDialog = false },
             containerColor = SurfaceElevated,
             title = { Text("导入音源", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
@@ -311,7 +311,7 @@ fun AudioSourcesScreen(
 
     // 链接导入
     if (showLinkDialog) {
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = { if (!linkImporting) showLinkDialog = false },
             containerColor = SurfaceElevated,
             title = { Text("从链接导入", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
@@ -416,7 +416,7 @@ fun AudioSourcesScreen(
     }
 
     if (scanNotice) {
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = { scanNotice = false },
             containerColor = SurfaceElevated,
             title = { Text("扫码导入暂未开放", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },

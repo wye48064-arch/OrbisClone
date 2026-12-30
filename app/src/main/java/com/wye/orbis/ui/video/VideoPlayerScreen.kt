@@ -44,12 +44,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import android.net.TrafficStats
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,7 +71,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.wye.orbis.ui.components.OrbisDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,6 +86,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -832,10 +836,10 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             sourceKeyOf(row.sourceId, row.brief.vodId) !in attemptedSourceKeys &&
                 !(row.sourceId == req.sourceId && row.brief.vodId == req.vodId)
         }
-        if (autoFailoverCount >= 3 || candidates.isEmpty()) {
+        if (!st.prefs.autoSwitchSource || autoFailoverCount >= 3 || candidates.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    error = "$reason，已自动尝试${autoFailoverCount.coerceAtLeast(0)}个候选资源仍不可用，请手动换源",
+                    error = if (!st.prefs.autoSwitchSource) "$reason，请手动换源" else "$reason，已自动尝试${autoFailoverCount.coerceAtLeast(0)}个候选资源仍不可用，请手动换源",
                     errorNeedsManualSource = true,
                     isPlaying = false,
                     isBuffering = false,
@@ -860,7 +864,7 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             sourceKeyOf(row.sourceId, row.brief.vodId) !in attemptedSourceKeys &&
                 !(row.sourceId == req.sourceId && row.brief.vodId == req.vodId)
         }
-        if (autoFailoverCount < 3 && remaining.isNotEmpty()) {
+        if (st.prefs.autoSwitchSource && autoFailoverCount < 3 && remaining.isNotEmpty()) {
             // 标记本次失败候选，避免死循环；清掉当前 job 引用以便继续调度下一个候选
             val failed = remaining.first()
             attemptedSourceKeys.add(sourceKeyOf(failed.sourceId, failed.brief.vodId))
@@ -1316,16 +1320,13 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
         }
     }
 
-    // 横屏沉浸式：隐藏状态栏和导航栏；竖屏恢复显示
-    LaunchedEffect(activity, isLandscape) {
+    // 横竖屏都沉浸显示，只保留一套播放器状态栏；画中画不修改系统栏。
+    LaunchedEffect(activity, isLandscape, inPip) {
+        if (inPip) return@LaunchedEffect
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (isLandscape) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
+        controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
     fun toggleFullscreen() {
@@ -1530,61 +1531,12 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     val request = state.request
     val pipActive = PipController.inPip || activity?.isInPictureInPictureMode == true || inPip
 
-    PlayerLayout(
-        fillScreen = isLandscape || pipActive,
-        modifier = Modifier.onSizeChanged { boxWidthPx = it.width.coerceAtLeast(1) },
-        description = {
-            if (request != null) {
-                val episode = vm.currentEpisode()
-                val sourceLabel = state.request?.sourceName?.takeIf { it.isNotBlank() } ?: "TMDB"
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 18.dp, start = 20.dp, end = 20.dp),
-                ) {
-                    Text(
-                        text = state.request?.title.orEmpty().ifBlank { "正在播放" },
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (episode != null && state.request?.mediaType == MediaType.Tv) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = episodeCode(episode.seasonNumber, episode.episodeNumber) +
-                                episode.name.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
-                            color = Color.White.copy(alpha = 0.64f),
-                            fontSize = 13.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "当前来源：$sourceLabel · ${state.currentLineName}",
-                        color = Color.White.copy(alpha = 0.5f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val brief = episode?.overview?.takeIf { it.isNotBlank() }
-                    if (brief != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = brief,
-                            color = Color.White.copy(alpha = 0.42f),
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        },
+    val systemInsets = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
+    val topInset = if (isLandscape) 4.dp else systemInsets.calculateTopPadding() + 8.dp
+    val bottomInset = if (isLandscape) 8.dp else systemInsets.calculateBottomPadding() + 18.dp
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).clipToBounds()
+            .onSizeChanged { boxWidthPx = it.width.coerceAtLeast(1) },
     ) {
         if (player != null) {
             Box(
@@ -1957,7 +1909,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
             }
         }
 
-        // 控件层：与视频区域完全重叠；仅具体按钮消费点击；竖屏也全部叠在 16:9 视频画面内
+        // 全屏播放器：全幅居中，控件贴近上下安全区。
         AnimatedVisibility(
             visible = !pipActive && !locked && controlsVisible && request != null,
             modifier = Modifier.fillMaxSize().then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier),
@@ -1976,55 +1928,10 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         ),
                     ),
             ) {
-                var clockText by remember { mutableStateOf("") }
-                val batteryPercent = remember {
-                    runCatching {
-                        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-                        if (level >= 0 && scale > 0) level * 100 / scale else null
-                    }.getOrNull()
-                }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        clockText = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date())
-                        delay(30_000L)
-                    }
-                }
-                // 标题独占一行，两侧保留时间与电量；工具栏只显示裸图标。
                 val episode = vm.currentEpisode()
-                val sub = if (request?.mediaType == MediaType.Tv && episode != null) {
-                    episodeCode(episode.seasonNumber, episode.episodeNumber) + " · " + episode.name
-                } else {
-                    ""
-                }
                 Row(
-                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                        .height(18.dp).padding(horizontal = if (isLandscape) 24.dp else 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(clockText, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.width(48.dp))
-                    Text(
-                        text = listOf(request?.title.orEmpty(), sub).filter { it.isNotBlank() }.joinToString("  "),
-                        modifier = Modifier.weight(1f),
-                        color = Color.White,
-                        fontSize = 11.sp, lineHeight = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = batteryPercent?.let { "$it%" }.orEmpty(),
-                        modifier = Modifier.width(48.dp),
-                        color = Color.White,
-                        fontSize = 11.sp, lineHeight = 14.sp,
-                        textAlign = TextAlign.End,
-                    )
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 18.dp)
-                        .padding(horizontal = if (isLandscape) 16.dp else 0.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 40.dp)
+                        .padding(horizontal = if (isLandscape) 16.dp else if (configuration.screenWidthDp >= 376) 10.dp else 0.dp)
                         .fillMaxWidth()
                         .then(if (configuration.screenWidthDp < 352) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2110,8 +2017,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(bottom = if (isLandscape) 0.dp else 12.dp)
-                            .size(if (isLandscape) 64.dp else 44.dp)
+                                .size(if (isLandscape) 64.dp else 44.dp)
                             .scaleClickable {
                                 vm.togglePlay()
                                 wake()
@@ -2132,8 +2038,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .then(if (isLandscape) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(horizontal = if (isLandscape) 18.dp else 4.dp),
+                        .padding(bottom = bottomInset, start = 12.dp, end = 12.dp),
                 ) {
                     val infoParts = buildList {
                         if (state.videoHeight > 0) add("${state.videoHeight}P")
@@ -2446,6 +2351,19 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                 Text(text = hint, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
+        if (!pipActive && request != null && (controlsVisible || state.prefs.keepStatus) && !locked && panel == null) {
+            val ep = vm.currentEpisode()
+            val label = if (request.mediaType == MediaType.Tv && ep != null) {
+                "${request.title}  ${episodeCode(ep.seasonNumber, ep.episodeNumber)} ${ep.name}"
+            } else request.title
+            PlayerStatus(
+                title = label,
+                modifier = Modifier.align(Alignment.TopCenter).displayCutoutPadding()
+                    .padding(top = topInset, start = 16.dp, end = 16.dp),
+                onOpen = { panel = "description"; wake() },
+            )
+        }
+
         // 选集、换源及设置面板均限制在视频区域内，不采样 PlayerView。
         if (!pipActive && panel != null) {
             val panelType = panel
@@ -2485,8 +2403,59 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
                         onDelay = { vm.adjustSubtitleDelay(it) },
                         onSize = { vm.setSubtitleSizeLevel(it) },
                     )
+                    "description" -> {
+                        val episode = vm.currentEpisode()
+                        val sourceLabel = state.request?.sourceName?.takeIf { it.isNotBlank() } ?: "TMDB"
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = state.request?.title.orEmpty().ifBlank { "正在播放" },
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (episode != null && state.request?.mediaType == MediaType.Tv) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = episodeCode(episode.seasonNumber, episode.episodeNumber) +
+                                        episode.name.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+                                    color = Color.White.copy(alpha = 0.64f),
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "当前来源：$sourceLabel · ${state.currentLineName}",
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val brief = episode?.overview?.takeIf { it.isNotBlank() }
+                            if (brief != null) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = brief,
+                                    color = Color.White.copy(alpha = 0.42f),
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = Int.MAX_VALUE,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                     "info" -> PlayInfoPanel(state = state)
                     "more" -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                        TrackRow("影片简介与来源", false) { panel = "description" }
                         TrackRow("播放信息", false) { panel = "info" }
                         TrackRow("画面比例", false) {
                             val mode = vm.cycleResizeMode()
@@ -2529,7 +2498,7 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     }
 
     if (showExternalPrompt) {
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = { showExternalPrompt = false },
             containerColor = Color(0xFF1C1C1E),
             titleContentColor = Color.White,
@@ -2564,21 +2533,41 @@ fun VideoPlayerScreen(onBack: () -> Unit) {
     }
 }
 
-/** 画面、手势与控件共享一个裁剪边界。信息区按视频实际高度排在下方。 */
 @Composable
-private fun PlayerLayout(
-    fillScreen: Boolean,
-    modifier: Modifier,
-    description: @Composable () -> Unit,
-    video: @Composable BoxScope.() -> Unit,
-) {
-    Column(
-        Modifier.fillMaxSize().background(Color.Black)
-            .then(if (fillScreen) Modifier else Modifier.statusBarsPadding()),
-    ) {
-        val area = if (fillScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-        Box(area.then(modifier).clipToBounds(), content = video)
-        if (!fillScreen) description()
+private fun PlayerStatus(title: String, modifier: Modifier, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    var time by remember { mutableStateOf("") }
+    var bandwidth by remember { mutableStateOf("") }
+    var battery by remember { mutableStateOf("") }
+    LaunchedEffect(context) {
+        val clock = java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
+        val manager = context.getSystemService(BatteryManager::class.java)
+        val uid = android.os.Process.myUid()
+        var previous = TrafficStats.getUidRxBytes(uid)
+        var last = SystemClock.elapsedRealtime()
+        while (true) {
+            time = clock.format(java.util.Date())
+            battery = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                ?.takeIf { it in 0..100 }?.let { "$it%" }.orEmpty()
+            val now = SystemClock.elapsedRealtime()
+            val bytes = TrafficStats.getUidRxBytes(uid)
+            if (bytes >= previous && previous >= 0 && now > last) {
+                val rate = (bytes - previous) * 1000f / (now - last) / 1024f
+                bandwidth = if (rate >= 1024) String.format(Locale.US, "%.1f MB/s", rate / 1024)
+                    else "${rate.toInt()} KB/s"
+            }
+            previous = bytes
+            last = now
+            delay(1500L)
+        }
+    }
+    Row(modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$time  $bandwidth", color = Color.White, fontSize = 11.sp, maxLines = 1)
+        Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f).clickable(onClickLabel = "影片简介与来源", onClick = onOpen)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(battery, color = Color.White, fontSize = 12.sp)
     }
 }
 
@@ -2611,6 +2600,7 @@ private fun PlayerBareIconButton(
     Box(
         modifier = modifier
             .size(44.dp)
+            .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -2621,7 +2611,7 @@ private fun PlayerBareIconButton(
     ) {
         SfIcon(
             systemName = systemName,
-            contentDescription = contentDescription,
+            contentDescription = null,
             tint = tint.copy(alpha = tint.alpha * alpha),
             size = size,
         )
@@ -2814,8 +2804,9 @@ private fun PlayerGlassPanel(onDismiss: () -> Unit, content: @Composable () -> U
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .displayCutoutPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .displayCutoutPadding().navigationBarsPadding()
+                .heightIn(max = 540.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Brush.verticalGradient(listOf(Color(0xF228282A), Color(0xF21B1B1D))))
                 .background(Color.White.copy(alpha = 0.10f))

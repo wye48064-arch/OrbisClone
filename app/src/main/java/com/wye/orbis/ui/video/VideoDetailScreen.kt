@@ -36,7 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.wye.orbis.ui.components.OrbisDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -111,7 +111,7 @@ import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -956,7 +956,7 @@ fun VideoDetailScreen(
         )
     }
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             // 整页只有这一个连续氛围背景：顶部主色一路渐变到底部纯黑，不再叠加分段模糊层
@@ -1099,7 +1099,7 @@ fun VideoDetailScreen(
     )
 
     state.autoSourceMessage?.let { message ->
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = vm::dismissAutoSourceMessage,
             containerColor = SurfaceElevated,
             titleContentColor = LabelPrimary,
@@ -1390,7 +1390,7 @@ private fun DetailInfo(
     }
 
     if (commentHintOpen) {
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = { commentHintOpen = false },
             containerColor = SurfaceElevated,
             title = {

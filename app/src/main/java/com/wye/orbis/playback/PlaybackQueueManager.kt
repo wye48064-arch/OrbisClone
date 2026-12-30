@@ -14,6 +14,7 @@ import com.wye.orbis.data.audio.MusicLibraryStore
 import com.wye.orbis.data.audio.MusicTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +86,7 @@ class PlaybackQueueManager(
         playJob?.cancel()
         playJob = scope.launch {
             val result = runCatching { resolveUrl(track) }.getOrElse { Result.failure(it) }
+            ensureActive()
             result.onSuccess { url ->
                 _isLoading.value = false
                 val item = MediaItem.Builder()
@@ -111,6 +113,12 @@ class PlaybackQueueManager(
                 player.clearMediaItems()
             }
         }
+    }
+
+    fun pauseForTimer() {
+        playJob?.cancel()
+        _isLoading.value = false
+        player.pause()
     }
 
     fun togglePlayPause() {

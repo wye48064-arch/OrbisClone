@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -143,10 +142,10 @@ fun RecommendedPage(
         Spacer(Modifier.height(4.dp))
         if (home.usingPlaceholder) {
             val notice = when {
-                enabledCount == 0 -> "还没有导入音源，当前为占位示例版式；导入后显示你导入音源的真实内容"
+                enabledCount == 0 -> "导入音源后，在这里查看你的歌单和新歌。"
                 else -> home.message ?: "音源暂未返回数据，已切换为占位示例版式"
             }
-            PlaceholderNotice(text = notice, actionText = "去导入", onAction = onOpenSources)
+            PlaceholderNotice(text = notice, actionText = "导入音源", onAction = onOpenSources)
             Spacer(Modifier.height(8.dp))
         } else if (loading) {
             Row(
@@ -537,50 +536,9 @@ fun LibraryPage(
     val playlists by vm.libraryPlaylists.collectAsStateWithLifecycle()
     val recents by app.container.musicLibraryStore.recentTracks.collectAsStateWithLifecycle(initialValue = emptyList())
     val likedIds by app.container.musicLibraryStore.likedIds.collectAsStateWithLifecycle(initialValue = emptySet())
-    var showLoginInfo by remember { mutableStateOf(false) }
     val enabledCount = sources.count { it.enabled }
 
     AudioScrollColumn(barLink) {
-        // 登录占位（不伪造账号、不伪造头像信息）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(SurfaceElevated)
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(44.dp).clip(CircleShape).background(LabelPrimary.copy(alpha = 0.08f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                SfIcon(systemName = "person.fill", contentDescription = null, tint = LabelSecondary, size = 20.dp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("未登录", color = LabelPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = "账号登录后续接入，当前仅使用本地记录与已导入音源",
-                    color = LabelSecondary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(LabelPrimary.copy(alpha = 0.10f))
-                    .clickable { showLoginInfo = true }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text("登录", color = LabelPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-
         // 音源管理入口（音乐库页）
         Row(
             modifier = Modifier
@@ -660,26 +618,6 @@ fun LibraryPage(
         }
     }
 
-    if (showLoginInfo) {
-        AlertDialog(
-            onDismissRequest = { showLoginInfo = false },
-            containerColor = SurfaceElevated,
-            title = { Text("登录暂未接入", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(
-                    "当前版本不接入账号体系，也不会伪造登录状态或头像信息。账号与多音源登录后续再移植。",
-                    color = LabelSecondary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showLoginInfo = false }) {
-                    Text("知道了", color = SystemBlue, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
-            },
-        )
-    }
 }
 
 @Composable

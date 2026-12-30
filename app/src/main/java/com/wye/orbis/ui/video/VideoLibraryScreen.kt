@@ -43,7 +43,7 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SystemBlue
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -163,7 +163,7 @@ fun VideoLibraryScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(Modifier.fillMaxSize().background(PureBlack)) {

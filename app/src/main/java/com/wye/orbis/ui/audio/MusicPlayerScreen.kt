@@ -38,8 +38,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.wye.orbis.ui.components.OrbisDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -97,7 +98,7 @@ import kotlin.math.roundToInt
  * - 歌词模式：左上小封面，大字逐字高亮、译文在下，点行跳转，手动滚动暂停跟随 3 秒，控制区 3 秒淡出。
  */
 @Composable
-fun MusicPlayerScreen(onDismiss: () -> Unit) {
+fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as OrbisApplication
     val playback = remember { app.container.musicPlayback }
@@ -117,6 +118,15 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
     val likedTracks by libraryStore.likedTracks.collectAsStateWithLifecycle(initialValue = emptyList())
     val liked = likedTracks.any { it.id == track?.id }
 
+    val sources by app.container.musicSourceStore.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val minutes by playback.sleepMinutes.collectAsStateWithLifecycle()
+    val preferences = remember { context.getSharedPreferences("orbis_lyrics", 0) }
+    val songId = track?.id.orEmpty()
+    var offset by remember(songId) { mutableLongStateOf(preferences.getLong("offset:$songId", 0L)) }
+    var lyricSource by remember(songId) { mutableStateOf(preferences.getString("source:$songId", null)) }
+    val enabled = sources.filter { it.enabled }
+    val selectedSource = lyricSource?.takeIf { id -> enabled.any { it.id == id } }
+    var options by remember { mutableStateOf<String?>(null) }
     var lyricsMode by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
@@ -139,7 +149,7 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
         controlsVisible = true
     }
 
-    BackHandler(onBack = onDismiss)
+    BackHandler { if (lyricsMode) lyricsMode = false else onDismiss() }
 
     // 队列被清空或进程重建后没有当前歌曲时自动退回，不留在空播放页
     LaunchedEffect(track == null) {
@@ -163,9 +173,11 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
     }
 
     // 歌词加载（占位歌曲用示例歌词，真实歌曲只从导入音源拉取）
-    LaunchedEffect(track?.id) {
+    LaunchedEffect(songId, selectedSource, sources) {
         val current = track
-        lyrics = if (current == null) ParsedLyrics(emptyList()) else runCatching { repository.lyrics.load(current) }.getOrDefault(ParsedLyrics(emptyList()))
+        lyrics = null
+        val result = if (current == null) ParsedLyrics(emptyList()) else runCatching { repository.lyricsFrom(current, selectedSource) }.getOrDefault(ParsedLyrics(emptyList()))
+        if (isActive) lyrics = result
     }
 
     // 歌词模式：控制区 3 秒无操作淡出
@@ -305,6 +317,21 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
                     },
                     onOpenLyrics = { wake(); lyricsMode = true; controlsVisible = true },
                     onOpenQueue = { wake(); queueOpen = true },
+                    extraEntries = listOf(
+                        GlassMenuEntry("歌词来源与时间校准") { moreOpen = false; options = "lyrics" },
+                        GlassMenuEntry(if (minutes > 0) "睡眠定时 · 剩余 $minutes 分钟" else "睡眠定时") {
+                            moreOpen = false
+                            options = "timer"
+                        },
+                        GlassMenuEntry("查看专辑", enabled = current.album.isNotBlank()) {
+                            moreOpen = false
+                            onCollection("album", current.album)
+                        },
+                        GlassMenuEntry("查看艺人", enabled = current.artist.isNotBlank()) {
+                            moreOpen = false
+                            onCollection("artist", current.artist)
+                        },
+                    ),
                     onRetry = { wake(); queueManager.togglePlayPause() },
                 )
             } else {
@@ -313,6 +340,7 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
                     isPlaying = isPlaying,
                     isLoading = isLoading,
                     lyrics = lyrics,
+                    offsetMs = offset,
                     positionMs = positionMs,
                     durationMs = durationMs,
                     controlsVisible = controlsVisible,
@@ -335,6 +363,51 @@ fun MusicPlayerScreen(onDismiss: () -> Unit) {
             )
         }
 
+        if (options != null) {
+            val timer = options == "timer"
+            OrbisDialog(
+                onDismissRequest = { options = null },
+                title = { Text(if (timer) "睡眠定时" else "歌词来源与时间校准", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        if (timer) {
+                            if (minutes > 0) Text("剩余 $minutes 分钟", color = SystemBlue)
+                            listOf(15, 30, 45, 60, 0).forEach { n ->
+                                Text(if (n == 0) "关闭定时" else "$n 分钟后暂停",
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        playback.setSleepTimer(n)
+                                        options = null
+                                    }.padding(vertical = 13.dp))
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                listOf(-250L, 0L, 250L).forEach { step ->
+                                    Text(when (step) { 0L -> "重置"; -250L -> "提前"; else -> "延后" },
+                                        color = SystemBlue, modifier = Modifier.clickable {
+                                            offset = if (step == 0L) 0L else (offset + step).coerceIn(-10000L, 10000L)
+                                            preferences.edit().putLong("offset:$songId", offset).apply()
+                                        }.padding(12.dp))
+                                }
+                            }
+                            Text("歌词偏移  $offset ms", fontSize = 13.sp)
+                            Spacer(Modifier.height(14.dp))
+                            val choices = listOf(null to "跟随歌曲音源") + enabled.map { it.id to it.name }
+                            choices.forEach { (id, name) ->
+                                Text(name, color = if (id == selectedSource) SystemBlue else LabelPrimary,
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        lyricSource = id
+                                        preferences.edit().putString("source:$songId", id).apply()
+                                    }.padding(vertical = 12.dp))
+                            }
+                            if (lyrics?.isEmpty == true) Text("该来源未找到匹配歌词", fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = { Text("完成", color = SystemBlue,
+                    modifier = Modifier.clickable { options = null }.padding(10.dp)) },
+            )
+        }
         if (queueOpen && track != null) {
             PlayerQueueSheet(
                 queue = queue,
@@ -385,6 +458,7 @@ private fun PlayerMainContent(
     onVolume: (Float) -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
+    extraEntries: List<GlassMenuEntry>,
     onRetry: () -> Unit,
 ) {
     val coverScale by animateFloatAsState(
@@ -490,7 +564,7 @@ private fun PlayerMainContent(
                     entries = listOf(
                         GlassMenuEntry("歌词") { onMoreOpenChange(false); onOpenLyrics() },
                         GlassMenuEntry("播放队列") { onMoreOpenChange(false); onOpenQueue() },
-                    ),
+                    ) + extraEntries,
                 )
             }
         }
@@ -506,7 +580,7 @@ private fun PlayerMainContent(
                     .border(1.dp, LabelPrimary.copy(alpha = 0.42f), RoundedCornerShape(5.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                Text(track.quality.ifBlank { "SQ" }, color = LabelPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(track.quality.ifBlank { "默认音质" }, color = LabelPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
             if (track.album.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
@@ -719,6 +793,7 @@ private fun LyricsModeContent(
     isPlaying: Boolean,
     isLoading: Boolean,
     lyrics: ParsedLyrics?,
+    offsetMs: Long,
     positionMs: Long,
     durationMs: Long,
     controlsVisible: Boolean,
@@ -732,8 +807,9 @@ private fun LyricsModeContent(
     onOpenQueue: () -> Unit,
 ) {
     val lines = lyrics?.lines.orEmpty()
-    val currentIndex = remember(lines, positionMs) {
-        if (lines.isEmpty()) -1 else lines.indexOfLast { it.startMs <= positionMs + 120L }.coerceAtLeast(0)
+    val lyricPosition = positionMs - offsetMs
+    val currentIndex = remember(lines, lyricPosition) {
+        if (lines.isEmpty()) -1 else lines.indexOfLast { it.startMs <= lyricPosition + 120L }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
@@ -831,11 +907,11 @@ private fun LyricsModeContent(
                     itemsIndexed(lines, key = { index, line -> "$index-${line.startMs}" }) { index, line ->
                         KaraokeLyricLine(
                             line = line,
-                            positionMs = positionMs,
+                            positionMs = lyricPosition,
                             active = index == currentIndex,
                             onClick = {
                                 followPausedUntil = 0L
-                                onSeekTo(line.startMs)
+                                onSeekTo((line.startMs + offsetMs).coerceAtLeast(0L))
                             },
                         )
                     }
@@ -998,7 +1074,7 @@ private fun PlayerQueueSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceElevated,
+        containerColor = SurfaceElevated.copy(alpha = 0.93f),
         dragHandle = {
             Box(
                 modifier = Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(LabelPrimary.copy(alpha = 0.3f)),

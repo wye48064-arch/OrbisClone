@@ -39,7 +39,7 @@ import com.wye.orbis.data.video.VideoSourceConfig
 import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,7 +82,7 @@ fun VideoFavoritesScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(Modifier.fillMaxSize().background(PureBlack)) {

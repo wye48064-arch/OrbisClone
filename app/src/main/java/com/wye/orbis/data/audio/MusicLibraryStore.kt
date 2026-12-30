@@ -24,7 +24,10 @@ class MusicLibraryStore(private val context: Context) {
 
     private fun parse(prefs: androidx.datastore.preferences.core.Preferences, key: androidx.datastore.preferences.core.Preferences.Key<String>): List<MusicTrack> {
         val raw = prefs[key] ?: return emptyList()
-        return runCatching { gson.fromJson<List<MusicTrack>>(raw, trackListType) }.getOrNull().orEmpty()
+        return runCatching { gson.fromJson<List<MusicTrack>>(raw, trackListType) }.getOrNull().orEmpty().map {
+            if (it.sourceId == null || it.id.startsWith("${it.sourceId}:")) it
+            else it.copy(id = "${it.sourceId}:${it.id}")
+        }
     }
 
     val recentTracks: Flow<List<MusicTrack>> = dataStore.data.map { parse(it, Keys.RECENT) }

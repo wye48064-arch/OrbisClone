@@ -7,6 +7,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -59,6 +63,7 @@ class VideoMetadataEnricher(
     private val cacheDir = File(appContext.filesDir, "video_meta_cache").apply { runCatching { mkdirs() } }
     private val memory = ConcurrentHashMap<String, VideoMetadata>()
     private val mutex = Mutex()
+    private val requests = Semaphore(3)
     private val inflight = mutableMapOf<String, CompletableDeferred<VideoMetadata>>()
     private val seasonStillCache = ConcurrentHashMap<String, Map<Int, String>>()
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -84,7 +89,11 @@ class VideoMetadataEnricher(
         }
         if (creator) {
             try {
-                val loaded = loadFromDisk(key) ?: fetchRemote(title, year, posterUrl, mediaTypeHint).also { saveToDisk(key, it) }
+                val loaded = withContext(Dispatchers.IO) {
+                    loadFromDisk(key) ?: requests.withPermit {
+                        fetchRemote(title, year, posterUrl, mediaTypeHint).also { saveToDisk(key, it) }
+                    }
+                }
                 memory[key] = loaded
                 deferred.complete(loaded)
             } catch (t: Throwable) {
@@ -92,7 +101,7 @@ class VideoMetadataEnricher(
                 val empty = VideoMetadata()
                 deferred.complete(empty)
             } finally {
-                mutex.withLock { inflight.remove(key) }
+                withContext(NonCancellable) { mutex.withLock { inflight.remove(key) } }
             }
         }
         return deferred.await()

@@ -64,7 +64,6 @@ object MusicSourceParser {
             endpoints = SourceEndpoints(search = search, playlists = playlists, playUrl = playUrl, lyrics = lyrics),
             enabled = true,
             importedAt = System.currentTimeMillis(),
-            rawJson = trimmed,
         )
     }
 
@@ -219,9 +218,9 @@ class MusicSourceApi(
     fun playUrl(track: MusicTrack, quality: String = track.quality): Result<String> = runCatching {
         var url = fill(
             config.endpoints.playUrl,
-            mapOf("id" to track.id, "quality" to quality, "q" to quality),
+            mapOf("id" to track.id.removePrefix("${config.id}:"), "quality" to quality, "q" to quality),
         )
-        if (!config.endpoints.playUrl.contains("{id}")) url = appendQuery(url, "id", track.id)
+        if (!config.endpoints.playUrl.contains("{id}")) url = appendQuery(url, "id", track.id.removePrefix("${config.id}:"))
         if (!config.endpoints.playUrl.contains("{quality}")) url = appendQuery(url, "quality", quality)
         val text = get(absolute(url))
         val trimmed = text.trim()
@@ -242,8 +241,8 @@ class MusicSourceApi(
     }
 
     fun lyrics(track: MusicTrack): Result<String> = runCatching {
-        var url = fill(config.endpoints.lyrics, mapOf("id" to track.id, "duration" to (track.durationMs / 1000).toString()))
-        if (!config.endpoints.lyrics.contains("{id}")) url = appendQuery(url, "id", track.id)
+        var url = fill(config.endpoints.lyrics, mapOf("id" to track.id.removePrefix("${config.id}:"), "duration" to (track.durationMs / 1000).toString()))
+        if (!config.endpoints.lyrics.contains("{id}")) url = appendQuery(url, "id", track.id.removePrefix("${config.id}:"))
         val text = get(absolute(url)).trim()
         if (text.isEmpty()) throw IOException("音源未返回歌词")
         val out = if (text.startsWith("{") || text.startsWith("\"")) {
@@ -300,14 +299,14 @@ class MusicSourceApi(
             else -> (durationNum * 1000).toLong()
         }
         return MusicTrack(
-            id = rawId,
+            id = "${config.id}:$rawId",
             title = title,
             artist = artist.ifBlank { "未知歌手" },
             album = album,
             coverUrl = fixUrl(obj.str("cover", "coverUrl", "picUrl", "pic", "artwork", "albumPic")),
             durationMs = durationMs.coerceAtLeast(0L),
             sourceId = config.id,
-            quality = obj.str("quality", "br")?.let { q -> if (q.lowercase().contains("sq") || q == "999") "SQ" else if (q.lowercase().contains("hq") || q == "320") "HQ" else q.uppercase().take(4) } ?: "SQ",
+            quality = obj.str("quality", "br")?.let { q -> if (q.lowercase().contains("sq") || q == "999") "SQ" else if (q.lowercase().contains("hq") || q == "320") "HQ" else q.uppercase().take(4) } ?: "",
             rating = obj.str("rating", "score")?.toFloatOrNull() ?: 0f,
             isPlaceholder = false,
         )

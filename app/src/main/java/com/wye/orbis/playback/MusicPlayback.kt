@@ -11,6 +11,11 @@ import com.wye.orbis.data.audio.MusicLibraryStore
 import com.wye.orbis.data.audio.MusicRepository
 import com.wye.orbis.data.audio.MusicTrack
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 音库全局播放控制器：持有 ExoPlayer + PlaybackQueueManager，
@@ -19,7 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 @OptIn(UnstableApi::class)
 class MusicPlayback(
     private val context: Context,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     repository: MusicRepository,
     libraryStore: MusicLibraryStore,
 ) {
@@ -40,6 +45,25 @@ class MusicPlayback(
         resolveUrl = { track -> repository.resolvePlayUrl(track) },
         libraryStore = libraryStore,
     )
+
+    private var sleepTimer: Job? = null
+    private val remaining = MutableStateFlow(0)
+    val sleepMinutes = remaining.asStateFlow()
+
+    fun setSleepTimer(minutes: Int) {
+        sleepTimer?.cancel()
+        remaining.value = minutes
+        if (minutes <= 0) return
+        sleepTimer = scope.launch {
+            val deadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L
+            while (remaining.value > 0) {
+                delay(1_000)
+                val left = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                remaining.value = ((left + 59_999) / 60_000).toInt()
+            }
+            queueManager.pauseForTimer()
+        }
+    }
 
     val sessionPlayer get() = queueManager.sessionPlayer
 

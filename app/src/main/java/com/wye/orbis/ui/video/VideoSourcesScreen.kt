@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import com.wye.orbis.ui.components.OrbisDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,7 +59,7 @@ import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import com.wye.orbis.ui.theme.SystemRed
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.launch
 
@@ -133,7 +133,7 @@ fun VideoSourcesScreen(
         }
     }
 
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(Modifier.fillMaxSize().background(PureBlack)) {
@@ -343,7 +343,7 @@ fun VideoSourcesScreen(
     )
 
     if (pasteOpen) {
-        AlertDialog(
+        OrbisDialog(
             onDismissRequest = { if (!busy) pasteOpen = false },
             containerColor = SurfaceElevated,
             title = { Text("粘贴片源 JSON", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },

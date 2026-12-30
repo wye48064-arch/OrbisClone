@@ -111,7 +111,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import coil.size.Size
+import androidx.compose.runtime.derivedStateOf
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.video.HeroItem
 import com.wye.orbis.data.video.MediaType
@@ -132,7 +132,7 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import com.wye.orbis.ui.components.PageGlassHost
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -421,12 +421,14 @@ fun VideoScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    val heroInView by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     var sourceMenuOpen by remember { mutableStateOf(false) }
 
     // 所有 Hero 页的主色（按 媒体:tmdbId 缓存）；滑动时按页面进度在相邻两页主色间实时线性插值，
     // 拖到一半正好是两页中间色，松手吸附过程中颜色随分页进度连续过渡
     val heroAmbientByKey = remember { mutableStateMapOf<String, Color>() }
-    LaunchedEffect(state.heroes, state.imageBase) {
+    LaunchedEffect(state.heroes, state.imageBase, pageResumed, heroInView) {
+        if (!pageResumed || !heroInView) return@LaunchedEffect
         val pending = state.heroes.map { hero ->
             val key = heroAmbientKey(hero)
             key to async {
@@ -440,7 +442,7 @@ fun VideoScreen(
     }
 
     // 内层玻璃宿主：采样页面（Hero 视差背景 + 前景分页 + 海报流），左上数据源胶囊 + 右上搜索圆钮浮在采样层上方
-    GlasmioBackdropHost(
+    PageGlassHost(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(
@@ -474,7 +476,7 @@ fun VideoScreen(
                                     heroAmbientByKey = heroAmbientByKey,
                                     pagerState = heroPagerState,
                                     pageScrollInProgress = listState.isScrollInProgress,
-                                    pageVisible = pageResumed,
+                                    pageVisible = pageResumed && heroInView,
                                     menuOpen = sourceMenuOpen,
                                     onOpenDetail = onOpenDetail,
                                 )
@@ -855,7 +857,8 @@ private fun HeroCarousel(
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
     val targetWidth = with(density) { (screenWidthDp * 1.3f).roundToPx() }.coerceAtLeast(1)
     val targetHeight = with(density) { heroHeight.roundToPx() }.coerceAtLeast(1)
-    LaunchedEffect(heroes, imageBase, pagerState.currentPage, targetWidth, targetHeight) {
+    LaunchedEffect(heroes, imageBase, pagerState.currentPage, targetWidth, targetHeight, pageVisible, menuOpen) {
+        if (!pageVisible || menuOpen) return@LaunchedEffect
         val count = heroes.size
         if (count == 0) return@LaunchedEffect
         val current = pagerState.currentPage.coerceIn(0, count - 1)
@@ -865,7 +868,6 @@ private fun HeroCarousel(
             listOf(
                 current,
                 (current + 1) % count,
-                (current + 2) % count,
                 (current - 1 + count) % count,
             ).distinct()
         }
@@ -875,14 +877,14 @@ private fun HeroCarousel(
             val posterOnly = hero.brief.sourceId != VideoSourceIds.TMDB &&
                 hero.brief.backdropPath.isNullOrBlank()
             if (posterOnly) {
-                // 第三方源无横版背景：按原图尺寸预加载竖版海报（不按小控件下采样）
+                // 第三方源无横版背景：按显示尺寸预加载竖版海报
                 val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
                 val posterUrl = if (!rawPoster.isNullOrBlank()) cmsPosterUrlCandidates(rawPoster).firstOrNull() else null
                 if (posterUrl != null) {
                     loader.enqueue(
                         ImageRequest.Builder(context)
                             .data(posterUrl)
-                            .size(Size.ORIGINAL)
+                            .size(targetWidth, targetHeight)
                             .build(),
                     )
                 }
@@ -968,10 +970,12 @@ private fun HeroCarousel(
                         .then(bgHeightModifier)
                         .align(Alignment.TopCenter)
                         .graphicsLayer {
-                            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                            translationX = if (menuOpenState.value) 0f else parallaxFactor * (pos - page) * pageWidthPx
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            translationX = if (!pageVisible || menuOpenState.value) 0f else {
+                                val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                parallaxFactor * (pos - page) * pageWidthPx
+                            }
                         }
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
                             // 仅底部一小段平滑收透明，消除图片底边与整页氛围背景之间的硬边；
@@ -987,7 +991,7 @@ private fun HeroCarousel(
                         val backdrop = hero.brief.backdropPath
                         if (posterOnly) {
                             // 第三方源暂无 TMDB 横版背景：竖版海报按屏宽 × 2:3 顶部对齐完整展示（不放大裁切成一条），
-                            // 大图候选 + Size.ORIGINAL + FilterQuality.High，下半部分交给氛围渐变淡入背景
+                            // 按显示尺寸解码，下半部分交给氛围渐变淡入背景
                             val rawPoster = hero.brief.posterPath ?: hero.brief.backdropPath
                             if (!rawPoster.isNullOrBlank()) {
                                 CmsPosterImage(
@@ -1107,7 +1111,7 @@ private fun HeroCarousel(
 
 /**
  * 第三方源海报加载：优先尝试把 URL 里的尺寸标记换成大图规格，加载失败自动回退到原 URL；
- * Coil 显式使用 Size.ORIGINAL（不按控件尺寸下采样）+ FilterQuality.High，保证前景海报清晰。
+ * Coil 依据布局约束下采样。
  */
 @Composable
 private fun CmsPosterImage(
@@ -1125,7 +1129,6 @@ private fun CmsPosterImage(
     AsyncImage(
         model = ImageRequest.Builder(context)
             .data(currentUrl)
-            .size(Size.ORIGINAL)
             .crossfade(180)
             .build(),
         contentDescription = contentDescription,
@@ -1139,42 +1142,12 @@ private fun CmsPosterImage(
     )
 }
 
-/**
- * 生成第三方海报的大图候选 URL（不写死站点规则，仅按常见 URL 形态泛化）：
- * - 路径尺寸段 /w300/、/w500/、/w780/ -> /original/
- * - 小图词缀 _small / -thumb / _thumbnail -> _large、_original
- * - 文件名尺寸后缀 _300x.jpg / -200x300.png -> 去掉尺寸后缀
- * - 查询参数 w=300 / width=300 -> 1200，size=small -> size=large
- * 返回值最后一个始终是原 URL，供加载失败时回退。
- */
+/** 仅在 URL 显式标出尺寸时替换为受限宽度，失败回退用户提供的 URL。 */
 internal fun cmsPosterUrlCandidates(raw: String): List<String> {
-    val original = raw.trim()
-    if (original.isEmpty()) return emptyList()
-    val candidates = LinkedHashSet<String>()
-    val pathSize = Regex("(?i)(?<=/)w\\d{2,4}(?=/)")
-    if (pathSize.containsMatchIn(original)) {
-        candidates.add(original.replace(pathSize, "original"))
-    }
-    val smallWord = Regex("(?i)(?<=[_-])(small|thumb|thumbnail)(?=[._-]|$)")
-    if (smallWord.containsMatchIn(original)) {
-        candidates.add(original.replace(smallWord, "large"))
-        candidates.add(original.replace(smallWord, "original"))
-    }
-    val dimSuffix = Regex("(?i)[_-]\\d{2,4}x\\d{2,4}(?=\\.[a-z0-9]{2,5}(?:$|[?#]))")
-    if (dimSuffix.containsMatchIn(original)) {
-        candidates.add(original.replace(dimSuffix, ""))
-    }
-    val queryWidth = Regex("(?i)([?&](?:w|width)=)\\d{2,4}")
-    if (queryWidth.containsMatchIn(original)) {
-        candidates.add(queryWidth.replace(original) { "${it.groupValues[1]}1200" })
-    }
-    val querySize = Regex("(?i)([?&]size=)(?:small|thumb|thumbnail|s|m)")
-    if (querySize.containsMatchIn(original)) {
-        candidates.add(querySize.replace(original) { "${it.groupValues[1]}large" })
-    }
-    candidates.remove(original)
-    val valid = candidates.filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
-    return (valid + original).distinct()
+    val url = raw.trim()
+    if (url.isEmpty()) return emptyList()
+    val sized = url.replace(Regex("(?i)(?<=/)(?:w[0-9]{2,4}|original)(?=/)"), "w780")
+    return listOf(sized, url).distinct()
 }
 
 /** Hero 信息行：金色评分小徽章 · 年份 · 分级徽章 · 类型中文，全部收在一行 */
@@ -1381,7 +1354,7 @@ internal fun WatchProgressCard(
                 .background(SurfaceElevated),
         ) {
             RemoteImage(
-                url = imageUrl(imageBase, "w780", progress.backdropPath ?: progress.posterPath),
+                url = imageUrl(imageBase, "w500", progress.backdropPath ?: progress.posterPath),
                 contentDescription = progress.title,
                 modifier = Modifier.fillMaxSize(),
                 corner = 14.dp,

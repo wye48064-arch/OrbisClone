@@ -39,6 +39,8 @@ object VideoDefaultOrientation {
  */
 data class VideoPlayerPrefs(
     val skipIntro: Boolean = true,
+    val keepStatus: Boolean = false,
+    val autoSwitchSource: Boolean = true,
     val autoNext: Boolean = true,
     val autoPip: Boolean = false,
     val backgroundAudio: Boolean = true,
@@ -69,6 +71,8 @@ class VideoSettingsStore(private val context: Context) {
         val OFFICIAL_MODE = booleanPreferencesKey("official_mode")
         val API_KEY_ENC = stringPreferencesKey("api_key_enc")
         val SKIP_INTRO = booleanPreferencesKey("player_skip_intro")
+        val KEEP_STATUS = booleanPreferencesKey("player_keepStatus")
+        val AUTO_SWITCH_SOURCE = booleanPreferencesKey("player_autoSwitchSource")
         val AUTO_NEXT = booleanPreferencesKey("player_auto_next")
         val AUTO_PIP = booleanPreferencesKey("player_auto_pip")
         val BACKGROUND_AUDIO = booleanPreferencesKey("player_background_audio")
@@ -86,6 +90,8 @@ class VideoSettingsStore(private val context: Context) {
     val playerPrefs: Flow<VideoPlayerPrefs> = context.videoSettingsDataStore.data.map { prefs ->
         VideoPlayerPrefs(
             skipIntro = prefs[Keys.SKIP_INTRO] ?: true,
+            keepStatus = prefs[Keys.KEEP_STATUS] ?: false,
+            autoSwitchSource = prefs[Keys.AUTO_SWITCH_SOURCE] ?: true,
             autoNext = prefs[Keys.AUTO_NEXT] ?: true,
             autoPip = prefs[Keys.AUTO_PIP] ?: false,
             backgroundAudio = prefs[Keys.BACKGROUND_AUDIO] ?: true,
@@ -104,6 +110,8 @@ class VideoSettingsStore(private val context: Context) {
     suspend fun savePlayerPrefs(prefs: VideoPlayerPrefs) {
         context.videoSettingsDataStore.edit { p ->
             p[Keys.SKIP_INTRO] = prefs.skipIntro
+            p[Keys.KEEP_STATUS] = prefs.keepStatus
+            p[Keys.AUTO_SWITCH_SOURCE] = prefs.autoSwitchSource
             p[Keys.AUTO_NEXT] = prefs.autoNext
             p[Keys.AUTO_PIP] = prefs.autoPip
             p[Keys.BACKGROUND_AUDIO] = prefs.backgroundAudio
