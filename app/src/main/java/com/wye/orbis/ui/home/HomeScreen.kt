@@ -100,7 +100,7 @@ fun HomeScreen(
         movie != null -> {
             heroTag = "03 / 继续观看 · CINEMA"
             heroTitle = movie.title
-            heroSubtitle = "上次观看到期，轻点立即续播"
+            heroSubtitle = "上次观看到这里，轻点立即续播"
             heroAction = "继续观看"
             heroIcon = "play.rectangle"
             onHeroClick = { onPlay(watchProgressPlaybackRequest(movie)) }
