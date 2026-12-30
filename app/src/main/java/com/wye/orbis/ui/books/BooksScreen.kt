@@ -2,16 +2,27 @@ package com.wye.orbis.ui.books
 
 import androidx.compose.runtime.Composable
 import com.wye.orbis.ui.components.OrbisGlassPage
+import com.wye.orbis.ui.components.OrbisIconButton
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.components.liquid.OrbisScrollablePage
+import io.github.neoruaa.glasmio.icons.SfSymbol
 
 /** 书库：骨架空页面，功能后续接入 */
 @Composable
-fun BooksScreen(barLink: OrbisBarScrollLink) {
+fun BooksScreen(
+    barLink: OrbisBarScrollLink,
+    onOpenSettings: () -> Unit,
+) {
     OrbisGlassPage {
         OrbisScrollablePage(barLink = barLink) {
-            OrbisLargeTitleBar(title = "书库")
+            OrbisLargeTitleBar(title = "书库") {
+                OrbisIconButton(
+                    symbol = SfSymbol.Settings,
+                    contentDescription = "设置",
+                    onClick = onOpenSettings,
+                )
+            }
         }
     }
 }

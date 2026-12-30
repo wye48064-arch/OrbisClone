@@ -331,7 +331,8 @@ class VideoCategoryViewModel(app: Application, savedStateHandle: SavedStateHandl
 @Composable
 fun VideoCategoryScreen(
     onBack: () -> Unit,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
 ) {
     val vm: VideoCategoryViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -435,12 +436,12 @@ fun VideoCategoryScreen(
                             ) {
                                 itemsIndexed(
                                     items = state.items,
-                                    key = { _, brief -> "${brief.mediaType.key}-${brief.tmdbId}" },
+                                    key = { _, brief -> brief.sourceKey },
                                 ) { _, brief ->
                                     PosterCard(
                                         brief = brief,
                                         imageBase = state.imageBase,
-                                        onClick = { onOpenDetail(brief.mediaType, brief.tmdbId) },
+                                        onClick = { onOpenDetail(brief) },
                                         modifier = Modifier.fillMaxWidth(),
                                         titleMaxLines = 1,
                                     )
@@ -488,7 +489,11 @@ fun VideoCategoryScreen(
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(44.dp))
+                    VideoGlassIconButton(
+                        systemName = "gearshape",
+                        contentDescription = "设置",
+                        onClick = onOpenSettings,
+                    )
                 }
             }
         },

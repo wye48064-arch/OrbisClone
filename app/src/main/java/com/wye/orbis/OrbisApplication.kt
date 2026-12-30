@@ -10,10 +10,12 @@ import com.wye.orbis.data.audio.MusicRepository
 import com.wye.orbis.data.audio.MusicSourceStore
 import com.wye.orbis.data.video.NoOpVideoSourceResolver
 import com.wye.orbis.data.video.PlaybackRequest
+import com.wye.orbis.data.video.VideoCmsRepository
 import com.wye.orbis.data.video.VideoLibraryStore
 import com.wye.orbis.data.video.VideoRepository
 import com.wye.orbis.data.video.VideoSettingsStore
 import com.wye.orbis.data.video.VideoSourceResolver
+import com.wye.orbis.data.video.VideoSourceStore
 import com.wye.orbis.playback.MusicPlayback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -109,7 +111,9 @@ class AppContainer(context: Context) {
 
     val videoSettingsStore: VideoSettingsStore = VideoSettingsStore(appContext)
     val videoLibraryStore: VideoLibraryStore = VideoLibraryStore(appContext)
+    val videoSourceStore: VideoSourceStore = VideoSourceStore(appContext)
     val videoRepository: VideoRepository = VideoRepository(appContext, videoSettingsStore, okHttpClient)
+    val videoCmsRepository: VideoCmsRepository = VideoCmsRepository(okHttpClient)
 
     /** 影视源解析接口占位：目前不接任何片源，返回 null */
     val videoSourceResolver: VideoSourceResolver = NoOpVideoSourceResolver()

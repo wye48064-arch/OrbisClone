@@ -50,11 +50,14 @@ import com.wye.orbis.ui.settings.SettingsScreen
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.video.VideoCategoryScreen
 import com.wye.orbis.ui.video.VideoDetailScreen
+import com.wye.orbis.ui.video.VideoHistoryScreen
+import com.wye.orbis.ui.video.VideoLibraryScreen
 import com.wye.orbis.ui.video.VideoPlayerScreen
 import com.wye.orbis.ui.video.VideoFavoritesScreen
 import com.wye.orbis.ui.video.VideoScreen
 import com.wye.orbis.ui.video.VideoSearchScreen
 import com.wye.orbis.ui.video.VideoSettingsScreen
+import com.wye.orbis.ui.video.VideoSourcesScreen
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 
@@ -99,11 +102,15 @@ fun OrbisApp() {
                 composable(OrbisTab.Home.route) {
                     HomeScreen(
                         barLink = barLink,
-                        onOpenSearch = { navController.navigate(Routes.SEARCH) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     )
                 }
-                composable(OrbisTab.Books.route) { BooksScreen(barLink = barLink) }
+                composable(OrbisTab.Books.route) {
+                    BooksScreen(
+                        barLink = barLink,
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    )
+                }
                 composable(OrbisTab.Audio.route) {
                     AudioScreen(
                         barLink = barLink,
@@ -119,13 +126,18 @@ fun OrbisApp() {
                 composable(OrbisTab.Video.route) {
                     VideoScreen(
                         barLink = barLink,
-                        onOpenDetail = { mediaType, tmdbId ->
-                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        onOpenDetail = { brief ->
+                            navController.navigate(Routes.videoDetail(brief))
                         },
                         onOpenCategory = { category ->
                             navController.navigate(Routes.videoCategory(category))
                         },
-                        onOpenSettings = { navController.navigate(Routes.VIDEO_SETTINGS) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
+                        onOpenSourceLibrary = { sourceId, categoryId, title ->
+                            navController.navigate(Routes.videoLibrary(sourceId, categoryId, title))
+                        },
+                        onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
                         onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
                         onPlay = { request ->
                             app.container.pendingPlayback = request
@@ -135,7 +147,10 @@ fun OrbisApp() {
                 }
 
                 composable(Routes.SEARCH) {
-                    SearchScreen(onBack = { navController.popBackStack() })
+                    SearchScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    )
                 }
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
@@ -143,6 +158,7 @@ fun OrbisApp() {
                         onBack = { navController.popBackStack() },
                         onOpenGroup = { group -> navController.navigate(Routes.settingsGroup(group.id)) },
                         onOpenAudioSources = { navController.navigate(Routes.AUDIO_SOURCES) },
+                        onOpenVideoSources = { navController.navigate(Routes.VIDEO_SOURCES) },
                     )
                 }
                 composable(
@@ -163,6 +179,14 @@ fun OrbisApp() {
                     arguments = listOf(
                         navArgument(Routes.ARG_MEDIA_TYPE) { type = NavType.StringType },
                         navArgument(Routes.ARG_TMDB_ID) { type = NavType.IntType },
+                        navArgument(Routes.ARG_SOURCE_ID) {
+                            type = NavType.StringType
+                            defaultValue = "tmdb"
+                        },
+                        navArgument(Routes.ARG_VOD_ID) {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
                     ),
                     enterTransition = {
                         scaleIn(
@@ -187,9 +211,9 @@ fun OrbisApp() {
                 ) {
                     VideoDetailScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenSearch = { navController.navigate(Routes.VIDEO_SEARCH) { launchSingleTop = true } },
-                        onOpenDetail = { mediaType, tmdbId ->
-                            navController.navigate(Routes.videoDetail(mediaType, tmdbId)) { launchSingleTop = true }
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenDetail = { brief ->
+                            navController.navigate(Routes.videoDetail(brief)) { launchSingleTop = true }
                         },
                         onPlay = { request ->
                             app.container.pendingPlayback = request
@@ -203,24 +227,66 @@ fun OrbisApp() {
                 ) {
                     VideoCategoryScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenDetail = { mediaType, tmdbId ->
-                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenDetail = { brief ->
+                            navController.navigate(Routes.videoDetail(brief))
                         },
                     )
                 }
                 composable(Routes.VIDEO_FAVORITES) {
                     VideoFavoritesScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenDetail = { mediaType, tmdbId ->
-                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenDetail = { brief ->
+                            navController.navigate(Routes.videoDetail(brief))
                         },
                     )
                 }
                 composable(Routes.VIDEO_SEARCH) {
                     VideoSearchScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenDetail = { mediaType, tmdbId ->
-                            navController.navigate(Routes.videoDetail(mediaType, tmdbId))
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenDetail = { brief ->
+                            navController.navigate(Routes.videoDetail(brief))
+                        },
+                    )
+                }
+                composable(Routes.VIDEO_SOURCES) {
+                    VideoSourcesScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenTmdbSettings = { navController.navigate(Routes.VIDEO_SETTINGS) },
+                    )
+                }
+                composable(Routes.VIDEO_HISTORY) {
+                    VideoHistoryScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onPlay = { request ->
+                            app.container.pendingPlayback = request
+                            navController.navigate(Routes.VIDEO_PLAYER)
+                        },
+                    )
+                }
+                composable(
+                    route = Routes.VIDEO_LIBRARY,
+                    arguments = listOf(
+                        navArgument(Routes.ARG_SOURCE_ID) { type = NavType.StringType },
+                        navArgument(Routes.ARG_CATEGORY_ID) {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
+                        navArgument(Routes.ARG_LIBRARY_TITLE) {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
+                    ),
+                ) {
+                    VideoLibraryScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenDetail = { brief ->
+                            navController.navigate(Routes.videoDetail(brief))
                         },
                     )
                 }
@@ -233,7 +299,10 @@ fun OrbisApp() {
 
                 // 音库子页面：音源管理 / 专辑歌单详情 / 最近下载收藏 / 全屏播放页
                 composable(Routes.AUDIO_SOURCES) {
-                    AudioSourcesScreen(onBack = { navController.popBackStack() })
+                    AudioSourcesScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    )
                 }
                 composable(
                     route = Routes.AUDIO_LIST,
@@ -242,6 +311,7 @@ fun OrbisApp() {
                     AudioListScreen(
                         kind = entry.arguments?.getString(Routes.ARG_AUDIO_KIND) ?: "recent",
                         onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
                     )
                 }
@@ -256,6 +326,7 @@ fun OrbisApp() {
                         kind = entry.arguments?.getString(Routes.ARG_AUDIO_KIND) ?: "playlist",
                         id = entry.arguments?.getString(Routes.ARG_AUDIO_ID).orEmpty(),
                         onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
                     )
                 }

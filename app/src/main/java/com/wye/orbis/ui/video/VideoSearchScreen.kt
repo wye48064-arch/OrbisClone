@@ -111,7 +111,8 @@ class VideoSearchViewModel(app: Application) : AndroidViewModel(app) {
 @Composable
 fun VideoSearchScreen(
     onBack: () -> Unit,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
 ) {
     val vm: VideoSearchViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -152,12 +153,12 @@ fun VideoSearchScreen(
                     ) {
                         items(
                             items = state.results,
-                            key = { "${it.mediaType.key}-${it.tmdbId}" },
+                            key = { it.sourceKey },
                         ) { brief ->
                             PosterCard(
                                 brief = brief,
                                 imageBase = state.imageBase,
-                                onClick = { onOpenDetail(brief.mediaType, brief.tmdbId) },
+                                onClick = { onOpenDetail(brief) },
                                 modifier = Modifier.fillMaxWidth(),
                                 titleMaxLines = 2,
                             )
@@ -203,6 +204,12 @@ fun VideoSearchScreen(
                         modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                     )
                 }
+                Spacer(Modifier.width(8.dp))
+                VideoGlassIconButton(
+                    systemName = "gearshape",
+                    contentDescription = "设置",
+                    onClick = onOpenSettings,
+                )
             }
         },
     )

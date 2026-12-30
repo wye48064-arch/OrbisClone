@@ -79,6 +79,7 @@ import androidx.media3.ui.PlayerView
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.PlaybackRequest
+import com.wye.orbis.data.video.ResolvedPlaySource
 import com.wye.orbis.data.video.TvEpisode
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.watchedKeyFor
@@ -170,9 +171,14 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             val episode = request.episodes[index]
-            val source = runCatching {
-                resolver.resolve(request.mediaType, request.tmdbId, episode.seasonNumber, episode.episodeNumber)
-            }.getOrNull()
+            val directUrl = episode.url?.trim().orEmpty()
+            val source = if (directUrl.isNotEmpty()) {
+                ResolvedPlaySource(directUrl)
+            } else {
+                runCatching {
+                    resolver.resolve(request.mediaType, request.tmdbId, episode.seasonNumber, episode.episodeNumber)
+                }.getOrNull()
+            }
             if (source == null) {
                 // 影视源占位：接口暂无实现，界面提示未接入影视源
                 _uiState.update { it.copy(sourceResolved = true) }
@@ -280,6 +286,9 @@ class VideoPlayerViewModel(app: Application) : AndroidViewModel(app) {
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = durationMs.coerceAtLeast(0L),
             updatedAt = System.currentTimeMillis(),
+            sourceId = request.sourceId,
+            vodId = request.vodId,
+            episodeUrl = episode.url,
         )
 
     /** 保存当前播放进度到「继续观看」（没有进度时不写，避免无片源时产生空记录） */

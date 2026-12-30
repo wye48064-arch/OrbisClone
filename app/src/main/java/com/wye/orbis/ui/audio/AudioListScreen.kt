@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 fun AudioListScreen(
     kind: String,
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenPlayer: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -89,6 +90,11 @@ fun AudioListScreen(
                             Text("清空", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     }
+                    AudioGlassIconButton(
+                        systemName = "gearshape",
+                        contentDescription = "设置",
+                        onClick = onOpenSettings,
+                    )
                 },
             )
 

@@ -58,6 +58,7 @@ fun AudioCollectionScreen(
     kind: String,
     id: String,
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenPlayer: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -194,6 +195,15 @@ fun AudioCollectionScreen(
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
                 .padding(start = 12.dp, top = 6.dp),
+        )
+        AudioGlassIconButton(
+            systemName = "gearshape",
+            contentDescription = "设置",
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(end = 12.dp, top = 6.dp),
         )
         }
     )

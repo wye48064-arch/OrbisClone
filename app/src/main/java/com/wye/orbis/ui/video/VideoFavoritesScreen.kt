@@ -36,6 +36,7 @@ import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.VideoBrief
 import com.wye.orbis.data.video.VideoFavorite
 import com.wye.orbis.data.video.VideoSourceConfig
+import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
@@ -74,7 +75,8 @@ class VideoFavoritesViewModel(app: Application) : AndroidViewModel(app) {
 @Composable
 fun VideoFavoritesScreen(
     onBack: () -> Unit,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
 ) {
     val vm: VideoFavoritesViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -127,11 +129,13 @@ fun VideoFavoritesScreen(
                                 year = fav.year,
                                 score = fav.score,
                                 overview = "",
+                                sourceId = fav.sourceId.orEmpty().ifBlank { VideoSourceIds.TMDB },
+                                vodId = fav.vodId.orEmpty(),
                             )
                             PosterCard(
                                 brief = brief,
                                 imageBase = state.imageBase,
-                                onClick = { onOpenDetail(brief.mediaType, brief.tmdbId) },
+                                onClick = { onOpenDetail(brief) },
                                 modifier = Modifier.fillMaxWidth(),
                                 titleMaxLines = 2,
                             )
@@ -156,7 +160,11 @@ fun VideoFavoritesScreen(
                 Spacer(Modifier.weight(1f))
                 Text("我的收藏", color = androidx.compose.ui.graphics.Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                Spacer(Modifier.width(44.dp))
+                VideoGlassIconButton(
+                    systemName = "gearshape",
+                    contentDescription = "设置",
+                    onClick = onOpenSettings,
+                )
             }
         },
     )

@@ -73,7 +73,10 @@ import java.util.concurrent.TimeUnit
  * - 导入后立即解析校验格式，失败给出错误提示不崩溃，不内置任何音源、不保存 cookie。
  */
 @Composable
-fun AudioSourcesScreen(onBack: () -> Unit) {
+fun AudioSourcesScreen(
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as OrbisApplication
     val store = remember { app.container.musicSourceStore }
@@ -151,6 +154,11 @@ fun AudioSourcesScreen(onBack: () -> Unit) {
                         systemName = "plus",
                         contentDescription = "导入音源",
                         onClick = { showMethodDialog = true },
+                    )
+                    AudioGlassIconButton(
+                        systemName = "gearshape",
+                        contentDescription = "设置",
+                        onClick = onOpenSettings,
                     )
                 },
             )

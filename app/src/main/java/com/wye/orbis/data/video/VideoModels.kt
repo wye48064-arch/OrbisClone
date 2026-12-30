@@ -1,5 +1,40 @@
 package com.wye.orbis.data.video
 
+/** 内置 / 用户导入影视源标识 */
+object VideoSourceIds {
+    const val TMDB = "tmdb"
+    const val TMDB_NAME = "TMDB"
+}
+
+/** 用户导入的影视源（苹果 CMS VOD 接口，参考 orb 的片源格式） */
+data class VideoSource(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String = "",
+    val api: String = "",
+    val group: String = "导入",
+)
+
+/** 数据源列表状态：TMDB 永远在第一位，其余为已导入片源 */
+data class VideoSourceState(
+    val imported: List<VideoSource> = emptyList(),
+    val selectedId: String = VideoSourceIds.TMDB,
+) {
+    val tmdb: VideoSource get() = VideoSource(
+        id = VideoSourceIds.TMDB,
+        name = VideoSourceIds.TMDB_NAME,
+        api = "tmdb://trending",
+        group = "内置",
+    )
+    val all: List<VideoSource> get() = listOf(tmdb) + imported
+    val selected: VideoSource get() = all.firstOrNull { it.id == selectedId } ?: tmdb
+    val isCmsSelected: Boolean get() = selectedId != VideoSourceIds.TMDB
+    fun find(id: String): VideoSource? = all.firstOrNull { it.id == id }
+}
+
+/** 苹果 CMS 播放线路 / 单集 */
+data class VideoPlayEpisode(val title: String, val url: String)
+data class VideoPlayLine(val name: String, val episodes: List<VideoPlayEpisode>)
+
 /** 影视条目类型：电影 / 剧集 */
 enum class MediaType(val key: String, val label: String) {
     Movie("movie", "电影"),
@@ -21,10 +56,24 @@ data class VideoBrief(
     val score: Double?,
     val overview: String,
     val genreIds: List<Int> = emptyList(),
-)
+    val sourceId: String = VideoSourceIds.TMDB,
+    val sourceName: String = VideoSourceIds.TMDB_NAME,
+    val vodId: String = "",
+) {
+    /** 列表/收藏里的唯一 key（TMDB 条目与已导入片源条目不会互相覆盖） */
+    val sourceKey: String get() = "$sourceId:${mediaType.key}:$tmdbId"
+}
 
-/** 影库首页分区（分类 + 条目） */
-data class VideoSection(val category: VideoCategory, val items: List<VideoBrief>)
+/** 影库首页分区（分类 + 条目）；切片源时 displayTitle 显示片源自身分类名 */
+data class VideoSection(
+    val category: VideoCategory,
+    val items: List<VideoBrief>,
+    val displayTitle: String = "",
+    val sourceId: String = VideoSourceIds.TMDB,
+    val categoryId: String = "",
+) {
+    val title: String get() = displayTitle.ifBlank { category.title }
+}
 
 /** 首页全屏 Hero 轮播条目（补了 clearlogo / 分级 / 类型名） */
 data class HeroItem(
@@ -65,6 +114,8 @@ data class TvEpisode(
     val runtime: Int?,
     val airDate: String?,
     val score: Double?,
+    /** 片源直链：苹果 CMS 解析出的 m3u8 等播放地址；TMDB 条目为空走原解析器 */
+    val url: String? = null,
 )
 
 /** 详情页完整数据 */
@@ -88,7 +139,13 @@ data class VideoDetail(
     val imdbId: String? = null,
     val cast: List<VideoCast> = emptyList(),
     val similar: List<VideoBrief> = emptyList(),
-)
+    val sourceId: String = VideoSourceIds.TMDB,
+    val sourceName: String = VideoSourceIds.TMDB_NAME,
+    val vodId: String = "",
+    val playLines: List<VideoPlayLine> = emptyList(),
+) {
+    val isCms: Boolean get() = sourceId != VideoSourceIds.TMDB
+}
 
 /** 演职人员（TMDB credits.cast） */
 data class VideoCast(
@@ -110,6 +167,10 @@ data class WatchProgress(
     val positionMs: Long,
     val durationMs: Long,
     val updatedAt: Long,
+    /** 苹果 CMS 条目续播：片源、vodId、当前集直链；TMDB 记录为空 */
+    val sourceId: String? = null,
+    val vodId: String? = null,
+    val episodeUrl: String? = null,
 ) {
     val key: String get() = "$mediaType:$tmdbId"
 }
@@ -124,6 +185,8 @@ data class VideoFavorite(
     val year: String,
     val score: Double?,
     val addedAt: Long,
+    val sourceId: String? = null,
+    val vodId: String? = null,
 ) {
     val key: String get() = "$mediaType:$tmdbId"
 }
@@ -139,7 +202,15 @@ data class PlaybackRequest(
     val episodes: List<TvEpisode>,
     val episodeIndex: Int,
     val fromStart: Boolean = false,
+    val sourceId: String = VideoSourceIds.TMDB,
+    val vodId: String = "",
 )
+
+/** 苹果 CMS vodId 字符串 -> 稳定正整数 id（复用于现有 TMDB Int 路由与进度/收藏 key） */
+fun cmsSyntheticId(sourceId: String, vodId: String): Int {
+    val hash = "$sourceId|$vodId".hashCode()
+    return if (hash == Int.MIN_VALUE) 1 else kotlin.math.abs(hash).coerceAtLeast(1)
+}
 
 /** 已看 / 进度标记 key 约定 */
 fun progressKey(mediaType: MediaType, tmdbId: Int): String = "${mediaType.key}:$tmdbId"

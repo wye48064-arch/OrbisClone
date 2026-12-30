@@ -45,6 +45,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenGroup: (SettingsGroup) -> Unit,
     onOpenAudioSources: () -> Unit,
+    onOpenVideoSources: () -> Unit,
 ) {
     OrbisGlassPage {
         Column(
@@ -64,6 +65,17 @@ fun SettingsScreen(
             ) {
                 val skeletonFillerHeight = maxHeight + 120.dp
                 Column(modifier = Modifier.fillMaxSize()) {
+                    // 影库片源管理入口
+                    SettingsLinkRow(
+                        symbolName = "film",
+                        title = "影视片源管理",
+                        onClick = onOpenVideoSources,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        thickness = 0.5.dp,
+                        color = Separator,
+                    )
                     // 音库音源管理入口（与音乐库页入口指向同一个音源管理页）
                     SettingsLinkRow(
                         symbolName = "music.note",

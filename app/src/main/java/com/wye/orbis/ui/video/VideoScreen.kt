@@ -90,10 +90,13 @@ import com.wye.orbis.data.video.HeroItem
 import com.wye.orbis.data.video.MediaType
 import com.wye.orbis.data.video.PlaybackRequest
 import com.wye.orbis.data.video.TvEpisode
+import com.wye.orbis.data.video.VideoBrief
 import com.wye.orbis.data.video.VideoCategory
 import com.wye.orbis.data.video.VideoHomeResult
 import com.wye.orbis.data.video.VideoSection
+import com.wye.orbis.data.video.VideoSource
 import com.wye.orbis.data.video.VideoSourceConfig
+import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.imageUrl
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
@@ -147,6 +150,9 @@ data class VideoHomeUiState(
     val error: String? = null,
     val officialMode: Boolean = false,
     val hasApiKey: Boolean = false,
+    val importedSources: List<VideoSource> = emptyList(),
+    val selectedSourceId: String = VideoSourceIds.TMDB,
+    val selectedSourceName: String = VideoSourceIds.TMDB_NAME,
 )
 
 class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -170,6 +176,23 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
                         hasApiKey = cfg.apiKey.isNotBlank(),
                     )
                 }
+                if (changed && _uiState.value.selectedSourceId == VideoSourceIds.TMDB) load()
+            }
+        }
+        viewModelScope.launch {
+            var lastSourceSig: String? = null
+            container.videoSourceStore.state.collect { srcState ->
+                val selected = srcState.selected
+                val signature = selected.id + "|" + srcState.imported.joinToString("|") { it.id + ":" + it.api }
+                val changed = lastSourceSig != null && lastSourceSig != signature
+                lastSourceSig = signature
+                _uiState.update {
+                    it.copy(
+                        importedSources = srcState.imported,
+                        selectedSourceId = selected.id,
+                        selectedSourceName = selected.name,
+                    )
+                }
                 if (changed) load()
             }
         }
@@ -185,6 +208,40 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
     fun load() {
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
+            val srcState = container.videoSourceStore.snapshot()
+            val selected = srcState.selected
+            _uiState.update {
+                it.copy(
+                    importedSources = srcState.imported,
+                    selectedSourceId = selected.id,
+                    selectedSourceName = selected.name,
+                )
+            }
+            if (srcState.isCmsSelected) {
+                val data = runCatching { container.videoCmsRepository.fetchHome(selected) }.getOrNull()
+                if (data == null || data.sections.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            loading = false,
+                            heroes = emptyList(),
+                            sections = emptyList(),
+                            usedSeed = false,
+                            error = "片源「${selected.name}」加载失败或暂无内容",
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            loading = false,
+                            heroes = data.heroes,
+                            sections = data.sections,
+                            usedSeed = false,
+                            error = null,
+                        )
+                    }
+                }
+                return@launch
+            }
             val result: VideoHomeResult? = runCatching { repository.fetchHome() }.getOrNull()
             if (result == null) {
                 _uiState.update { it.copy(loading = false, error = "影库加载失败，请检查网络后重试") }
@@ -199,6 +256,14 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+        }
+    }
+
+    fun refresh() = load()
+
+    fun selectSource(id: String) {
+        viewModelScope.launch {
+            container.videoSourceStore.selectSource(id)
         }
     }
 
@@ -220,11 +285,13 @@ class VideoHomeViewModel(app: Application) : AndroidViewModel(app) {
 @Composable
 fun VideoScreen(
     barLink: OrbisBarScrollLink,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
     onOpenCategory: (VideoCategory) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenHistory: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
+    onOpenSourceLibrary: (sourceId: String, categoryId: String, title: String) -> Unit = { _, _, _ -> },
     onPlay: (PlaybackRequest) -> Unit,
 ) {
     val vm: VideoHomeViewModel = viewModel()
@@ -312,7 +379,7 @@ fun VideoScreen(
                             }
                             itemsIndexed(
                                 items = state.sections,
-                                key = { _, section -> section.category.key },
+                                key = { _, section -> "${section.sourceId}:${section.categoryId}:${section.category.key}" },
                             ) { index, section ->
                                 EnterItem(index = index) {
                                     VideoSectionRow(
@@ -320,6 +387,7 @@ fun VideoScreen(
                                         imageBase = state.imageBase,
                                         onOpenDetail = onOpenDetail,
                                         onOpenCategory = onOpenCategory,
+                                        onOpenSourceLibrary = onOpenSourceLibrary,
                                     )
                                 }
                             }
@@ -338,15 +406,27 @@ fun VideoScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SourceSwitcherCapsule(
-                    officialMode = state.officialMode,
-                    onSelectProxy = { vm.setOfficialMode(false) },
-                    onSelectOfficial = {
-                        // 没填官方 Key 时先去数据源设置页，避免切到官方后无 Key 拉不到数据
-                        if (state.hasApiKey) vm.setOfficialMode(true) else onOpenSettings()
+                    state = state,
+                    onRefresh = vm::refresh,
+                    onOpenLibrary = {
+                        if (state.selectedSourceId == VideoSourceIds.TMDB) {
+                            onOpenCategory(VideoCategory.Trending)
+                        } else {
+                            onOpenSourceLibrary(state.selectedSourceId, "", state.selectedSourceName)
+                        }
                     },
-                    onOpenSettings = onOpenSettings,
+                    onOpenHistory = onOpenHistory,
+                    onSelectSource = vm::selectSource,
+                    onOpenSources = onOpenSources,
                 )
                 Spacer(Modifier.weight(1f))
+                // 右上角设置齿轮（液态玻璃，与换源胶囊同款）
+                VideoGlassIconButton(
+                    systemName = "gearshape",
+                    contentDescription = "设置",
+                    onClick = onOpenSettings,
+                )
+                Spacer(Modifier.width(8.dp))
                 // 右上角收藏爱心圆钮
                 VideoGlassIconButton(
                     systemName = "heart",
@@ -362,17 +442,21 @@ fun VideoScreen(
 
 @Composable
 private fun SourceSwitcherCapsule(
-    officialMode: Boolean,
-    onSelectProxy: () -> Unit,
-    onSelectOfficial: () -> Unit,
-    onOpenSettings: () -> Unit,
+    state: VideoHomeUiState,
+    onRefresh: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onSelectSource: (String) -> Unit,
+    onOpenSources: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val label = if (officialMode) "TMDB 官方" else "TMDB"
+    val imported = state.importedSources
+    val showImportEntry = imported.isEmpty()
+    val itemCount = 3 + 1 + imported.size + (if (showImportEntry) 1 else 0) + 1
     GlasmioMenu(
         expanded = expanded,
         onExpandedChange = { expanded = it },
-        itemCount = 3,
+        itemCount = itemCount,
         anchor = { open ->
             GlasmioButton(onClick = open) {
                 SfIcon(
@@ -383,11 +467,12 @@ private fun SourceSwitcherCapsule(
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = label,
+                    text = state.selectedSourceName,
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.width(3.dp))
                 SfIcon(
@@ -400,28 +485,77 @@ private fun SourceSwitcherCapsule(
         },
     ) { backdrop, close ->
         GlasmioMenuItem(
-            "TMDB 代理（免 Key）",
+            "刷新首页",
             {
                 close()
-                onSelectProxy()
+                onRefresh()
             },
+            systemName = "arrow.clockwise",
             backdrop = backdrop,
         )
         GlasmioMenuItem(
-            "TMDB 官方（需 Key）",
+            "资源库",
             {
                 close()
-                onSelectOfficial()
+                onOpenLibrary()
             },
+            systemName = "square.grid.2x2",
             backdrop = backdrop,
         )
         GlasmioMenuItem(
-            "数据源设置…",
+            "观看记录",
             {
                 close()
-                onOpenSettings()
+                onOpenHistory()
             },
-            systemName = "gearshape",
+            systemName = "clock.arrow.circlepath",
+            backdrop = backdrop,
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .height(0.5.dp)
+                .background(Color.White.copy(alpha = 0.16f)),
+        )
+        GlasmioMenuItem(
+            VideoSourceIds.TMDB_NAME,
+            {
+                close()
+                onSelectSource(VideoSourceIds.TMDB)
+            },
+            systemName = if (state.selectedSourceId == VideoSourceIds.TMDB) "checkmark" else "film",
+            backdrop = backdrop,
+        )
+        imported.forEach { source ->
+            GlasmioMenuItem(
+                source.name,
+                {
+                    close()
+                    onSelectSource(source.id)
+                },
+                systemName = if (state.selectedSourceId == source.id) "checkmark" else "film",
+                backdrop = backdrop,
+            )
+        }
+        if (showImportEntry) {
+            GlasmioMenuItem(
+                "导入片源…",
+                {
+                    close()
+                    onOpenSources()
+                },
+                systemName = "square.and.arrow.down",
+                backdrop = backdrop,
+            )
+        }
+        GlasmioMenuItem(
+            "片源管理",
+            {
+                close()
+                onOpenSources()
+            },
+            systemName = "slider.horizontal.3",
             backdrop = backdrop,
         )
     }
@@ -500,7 +634,7 @@ internal suspend fun extractAmbientColor(context: Context, url: String?): Color?
 /* ------------------------------ Hero 轮播 ------------------------------ */
 
 private fun heroAmbientKey(hero: HeroItem): String =
-    "${hero.brief.mediaType.key}:${hero.brief.tmdbId}"
+    "${hero.brief.sourceId}:${hero.brief.mediaType.key}:${hero.brief.tmdbId}"
 
 /** 按当前分页进度在相邻两页主色之间线性混合：落在两页中间时正好是两页中间色 */
 private fun heroAmbientColorAt(
@@ -528,7 +662,7 @@ private fun HeroCarousel(
     heroAmbientByKey: Map<String, Color>,
     pagerState: PagerState,
     pageScrollInProgress: Boolean,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
 ) {
     if (heroes.isEmpty()) return
 
@@ -635,7 +769,7 @@ private fun HeroCarousel(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { onOpenDetail(hero.brief.mediaType, hero.brief.tmdbId) },
+                    ) { onOpenDetail(hero.brief) },
             ) {
                 val pageWidthPx = constraints.maxWidth.toFloat()
                 // 背景图：1.3 倍屏宽（requiredWidth 不受父约束截断，超出部分由页面 clipToBounds 裁掉）防止视差移动露边；
@@ -906,6 +1040,7 @@ internal fun watchProgressPlaybackRequest(progress: WatchProgress): PlaybackRequ
         runtime = null,
         airDate = null,
         score = null,
+        url = progress.episodeUrl,
     )
     return PlaybackRequest(
         mediaType = mediaType,
@@ -916,6 +1051,8 @@ internal fun watchProgressPlaybackRequest(progress: WatchProgress): PlaybackRequ
         seasonNumber = progress.seasonNumber,
         episodes = listOf(episode),
         episodeIndex = 0,
+        sourceId = progress.sourceId.orEmpty().ifBlank { VideoSourceIds.TMDB },
+        vodId = progress.vodId.orEmpty(),
     )
 }
 
@@ -1038,17 +1175,24 @@ internal fun WatchProgressCard(
 private fun VideoSectionRow(
     section: VideoSection,
     imageBase: String,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
     onOpenCategory: (VideoCategory) -> Unit,
+    onOpenSourceLibrary: (sourceId: String, categoryId: String, title: String) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // 一行约 3 张海报：屏宽减去左右 16dp 边距与两张 10dp 间距后三等分
         val cardWidth = ((maxWidth - 32.dp - 20.dp) / 3).coerceAtLeast(96.dp)
         Column(Modifier.padding(top = 22.dp)) {
             SectionHeader(
-                title = section.category.title,
+                title = section.title,
                 trailingText = "更多",
-                onTrailingClick = { onOpenCategory(section.category) },
+                onTrailingClick = {
+                    if (section.sourceId == VideoSourceIds.TMDB) {
+                        onOpenCategory(section.category)
+                    } else {
+                        onOpenSourceLibrary(section.sourceId, section.categoryId, section.title)
+                    }
+                },
             )
             Spacer(Modifier.height(10.dp))
             LazyRow(
@@ -1057,12 +1201,12 @@ private fun VideoSectionRow(
             ) {
                 items(
                     items = section.items,
-                    key = { "${section.category.key}-${it.mediaType.key}-${it.tmdbId}" },
+                    key = { it.sourceKey },
                 ) { brief ->
                     PosterCard(
                         brief = brief,
                         imageBase = imageBase,
-                        onClick = { onOpenDetail(brief.mediaType, brief.tmdbId) },
+                        onClick = { onOpenDetail(brief) },
                         modifier = Modifier.width(cardWidth),
                     )
                 }

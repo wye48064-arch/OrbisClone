@@ -81,6 +81,7 @@ import com.wye.orbis.data.video.VideoCast
 import com.wye.orbis.data.video.VideoDetail
 import com.wye.orbis.data.video.VideoFavorite
 import com.wye.orbis.data.video.VideoSourceConfig
+import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.episodeWatchedKey
 import com.wye.orbis.data.video.imageUrl
@@ -132,6 +133,9 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
     private val tmdbId: Int = savedStateHandle.get<Int>("tmdbId")
         ?: savedStateHandle.get<String>("tmdbId")?.toIntOrNull()
         ?: 0
+    private val sourceId: String = savedStateHandle.get<String>("sourceId")?.takeIf { it.isNotBlank() }
+        ?: VideoSourceIds.TMDB
+    private val vodId: String = savedStateHandle.get<String>("vodId").orEmpty()
 
     private val _uiState = MutableStateFlow(VideoDetailUiState())
     val uiState: StateFlow<VideoDetailUiState> = _uiState.asStateFlow()
@@ -173,9 +177,18 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
     fun load() {
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
-            val detail = runCatching { repository.fetchDetail(mediaType, tmdbId) }.getOrNull()
+            val detail = if (sourceId != VideoSourceIds.TMDB && vodId.isNotBlank()) {
+                val source = container.videoSourceStore.snapshot().find(sourceId)
+                if (source == null) {
+                    null
+                } else {
+                    runCatching { container.videoCmsRepository.fetchDetail(source, vodId) }.getOrNull()
+                }
+            } else {
+                runCatching { repository.fetchDetail(mediaType, tmdbId) }.getOrNull()
+            }
             if (detail == null) {
-                _uiState.update { it.copy(loading = false, error = "无法加载详情，请检查网络后重试") }
+                _uiState.update { it.copy(loading = false, error = "无法加载详情，请检查片源或网络后重试") }
                 return@launch
             }
             val progress = runCatching {
@@ -211,7 +224,25 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                     episodes = if (it.selectedSeason == seasonNumber) it.episodes else emptyList(),
                 )
             }
-            val episodes = runCatching { repository.fetchSeason(tmdbId, seasonNumber) }.getOrDefault(emptyList())
+            val currentDetail = _uiState.value.detail
+            val episodes: List<TvEpisode> = if (currentDetail?.isCms == true) {
+                val line = currentDetail.playLines.getOrNull(seasonNumber - 1)
+                line?.episodes.orEmpty().mapIndexed { index, ep ->
+                    TvEpisode(
+                        seasonNumber = seasonNumber,
+                        episodeNumber = index + 1,
+                        name = ep.title,
+                        overview = "",
+                        stillPath = null,
+                        runtime = null,
+                        airDate = null,
+                        score = null,
+                        url = ep.url,
+                    )
+                }
+            } else {
+                runCatching { repository.fetchSeason(tmdbId, seasonNumber) }.getOrDefault(emptyList())
+            }
             if (_uiState.value.selectedSeason == seasonNumber) {
                 val first = episodes.minByOrNull { it.episodeNumber }?.episodeNumber ?: 1
                 val keep = episodes.any { it.episodeNumber == _uiState.value.selectedEpisode }
@@ -258,6 +289,8 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                     year = detail.year,
                     score = detail.score,
                     addedAt = System.currentTimeMillis(),
+                    sourceId = detail.sourceId,
+                    vodId = detail.vodId,
                 ),
             )
         }
@@ -315,6 +348,8 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 episodes = episodes,
                 episodeIndex = index,
                 fromStart = fromStart,
+                sourceId = d.sourceId,
+                vodId = d.vodId,
             )
         } else {
             val ep = TvEpisode(0, 0, d.title, d.overview, d.backdropPath, d.runtimeMinutes, d.releaseDate, d.score)
@@ -328,6 +363,8 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
                 episodes = listOf(ep),
                 episodeIndex = 0,
                 fromStart = fromStart,
+                sourceId = d.sourceId,
+                vodId = d.vodId,
             )
         }
     }
@@ -355,6 +392,8 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
             seasonNumber = season,
             episodes = episodes,
             episodeIndex = index,
+            sourceId = d.sourceId,
+            vodId = d.vodId,
         )
     }
 }
@@ -371,8 +410,8 @@ class VideoDetailViewModel(app: Application, savedStateHandle: SavedStateHandle)
 @Composable
 fun VideoDetailScreen(
     onBack: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
 ) {
     val vm: VideoDetailViewModel = viewModel()
@@ -488,7 +527,7 @@ fun VideoDetailScreen(
             }
         },
         overlayContent = {
-            // 顶部玻璃按钮：返回 / 搜索 / 更多（固定在采样层上方，随滚动悬浮）
+            // 顶部玻璃按钮：返回 / 设置 / 更多（固定在采样层上方，随滚动悬浮）
             Box(Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
@@ -504,9 +543,9 @@ fun VideoDetailScreen(
                     )
                     Spacer(Modifier.weight(1f))
                     VideoGlassIconButton(
-                        systemName = "magnifyingglass",
-                        contentDescription = "搜索",
-                        onClick = onOpenSearch,
+                        systemName = "gearshape",
+                        contentDescription = "设置",
+                        onClick = onOpenSettings,
                     )
                     Spacer(Modifier.width(8.dp))
                     Box {
@@ -1226,7 +1265,7 @@ private fun CastSection(cast: List<VideoCast>, imageBase: String) {
 private fun SimilarSection(
     items: List<VideoBrief>,
     imageBase: String,
-    onOpenDetail: (MediaType, Int) -> Unit,
+    onOpenDetail: (VideoBrief) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 24.dp)) {
         val cardWidth = ((maxWidth - 40.dp - 20.dp) / 3).coerceAtLeast(96.dp)
@@ -1241,7 +1280,7 @@ private fun SimilarSection(
                     PosterCard(
                         brief = brief,
                         imageBase = imageBase,
-                        onClick = { onOpenDetail(brief.mediaType, brief.tmdbId) },
+                        onClick = { onOpenDetail(brief) },
                         modifier = Modifier.width(cardWidth),
                     )
                 }
@@ -1255,7 +1294,7 @@ private fun SimilarSection(
 @Composable
 private fun ExternalLinksRow(detail: VideoDetail) {
     val context = LocalContext.current
-    val links = remember(detail.tmdbId, detail.title, detail.imdbId, detail.mediaType) {
+    val links = remember(detail.tmdbId, detail.title, detail.imdbId, detail.mediaType, detail.isCms) {
         buildList {
             if (detail.title.isNotBlank()) {
                 add(
@@ -1267,7 +1306,7 @@ private fun ExternalLinksRow(detail: VideoDetail) {
             if (imdb != null) {
                 add("IMDb" to "https://www.imdb.com/title/$imdb/")
             }
-            if (detail.tmdbId > 0) {
+            if (!detail.isCms && detail.tmdbId > 0) {
                 add("TheMovieDb" to "https://www.themoviedb.org/${detail.mediaType.key}/${detail.tmdbId}")
             }
         }
