@@ -6,11 +6,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.wye.orbis.ui.navigation.OrbisTab
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.TransformOrigin
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 
 /** 底栏的五个入口：四个一级 Tab + 独立的搜索圆形按钮 */
@@ -40,7 +40,7 @@ private val searchItem: GlasmioTabItem<BarKey> =
  * 滚动联动：
  * - [compactProgress] 由页面的 NestedScrollConnection 驱动（0 展开 ~ 1 收缩成只含当前 Tab 的小胶囊，
  *   搜索圆钮跟随缩小）；
- * - [shrinkProgress] 在没有迷你播放器时整体缩放，保留所有入口；
+ * - [groupProgress] 在没有迷你播放器时将折叠后的两个按钮向中间靠拢；
  * - 收缩状态点小胶囊会回调 [onExpand]。
  */
 @Composable
@@ -50,7 +50,7 @@ fun OrbisLiquidBottomBar(
     onSearch: () -> Unit,
     onExpand: () -> Unit,
     compactProgress: State<Float>,
-    shrinkProgress: State<Float>,
+    groupProgress: State<Float>,
     modifier: Modifier = Modifier,
 ) {
     val selectedKey = BarKey.entries.firstOrNull { it.tab == selected } ?: BarKey.Home
@@ -64,13 +64,16 @@ fun OrbisLiquidBottomBar(
         },
         onExpand = onExpand,
         compactProgress = compactProgress,
-        // Scale the hit regions and the glass together without remeasuring the navigation row.
         modifier = modifier
             .padding(horizontal = 20.dp, vertical = 10.dp)
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(.5f, .77f)
-                scaleX = 1f - .18f * shrinkProgress.value.coerceIn(0f, 1f)
-                scaleY = scaleX
+            .layout { measurable, constraints ->
+                // 先折叠四个标签，再收拢空位，保留按钮原有触控尺寸。
+                val p = ((groupProgress.value - .5f) * 2f).coerceIn(0f, 1f)
+                val width = constraints.maxWidth
+                val grouped = 124.dp.roundToPx().coerceAtMost(width)
+                val inner = width - ((width - grouped) * p).roundToInt()
+                val row = measurable.measure(constraints.copy(minWidth = inner, maxWidth = inner))
+                layout(width, row.height) { row.placeRelative((width - inner) / 2, 0) }
             }
             .fillMaxWidth()
             .navigationBarsPadding(),

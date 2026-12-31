@@ -182,13 +182,14 @@ fun OrbisApp() {
     val allowMini = currentRoute != Routes.VIDEO_PLAYER &&
         !(appearance.hideMiniInLibraries && readingOrWatching)
     val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null && allowMini
+    val collapseBar = showBottomBar && appearance.compactBar && barLink.compact
     val compact = animateFloatAsState(
-        targetValue = if (showBottomBar && hasTrack && appearance.compactBar && barLink.compact) 1f else 0f,
+        targetValue = if (collapseBar) 1f else 0f,
         animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
     )
-    val shrink = animateFloatAsState(
-        targetValue = if (showBottomBar && !hasTrack && appearance.compactBar && barLink.compact) 1f else 0f,
-        animationSpec = spring(dampingRatio = .86f, stiffness = 390f), label = "navigationScale"
+    val groupButtons = animateFloatAsState(
+        targetValue = if (collapseBar && !hasTrack) 1f else 0f,
+        animationSpec = spring(dampingRatio = .86f, stiffness = 390f), label = "navigationGrouping"
     )
 
     Box(Modifier.fillMaxSize().background(PureBlack)) {
@@ -536,7 +537,7 @@ fun OrbisApp() {
                     },
                     onExpand = { barLink.expand() },
                     compactProgress = compact,
-                    shrinkProgress = shrink,
+                    groupProgress = groupButtons,
                 )
             }
         }
