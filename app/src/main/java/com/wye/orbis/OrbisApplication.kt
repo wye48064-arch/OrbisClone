@@ -41,7 +41,7 @@ class OrbisApplication : Application() {
     override fun attachBaseContext(base: Context?) {
         super.attachBaseContext(base)
         // 最早时机装崩溃处理器：Application.onCreate / ContentProvider / 播放器原生初始化前就能兜住
-        if (!isCrashProcess()) {
+        if (!isCrashProcess() && !getProcessName().endsWith(":netease")) {
             installCrashHandler()
         }
     }
@@ -50,6 +50,10 @@ class OrbisApplication : Application() {
         super.onCreate()
         // 崩溃展示页跑在 :crash 独立进程，这个进程里不做任何初始化
         if (isCrashProcess()) return
+        if (getProcessName().endsWith(":netease")) {
+            android.webkit.WebView.setDataDirectorySuffix("netease")
+            return
+        }
 
         // 上次进程如果死在播放中途且没留下 Java 堆栈，补一条「疑似原生崩溃」记录
         runCatching { CrashLogger.inspectPreviousSession(this) }

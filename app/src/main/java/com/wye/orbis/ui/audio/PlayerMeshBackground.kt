@@ -18,11 +18,11 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PlayerMeshBackground(coverUrl: String?, seed: Int, isPlaying: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val fallback = remember(seed) { seedAccent(seed) }
-    val tones by produceState(fallback to fallback, coverUrl, seed) {
+    val fallback = remember(seed) { com.wye.orbis.ui.components.albumPalette(seed) }
+    val tones by produceState(fallback[1] to fallback[4], coverUrl, seed) {
         val image = loadArtworkBitmap(context, coverUrl, 64)
-        value = if (image == null) {
-            lerp(fallback, Color(0xFF6888B2), .4f) to lerp(fallback, Color(0xFF27304C), .65f)
+        value = if (image == null || image.height < 2) {
+            fallback[1] to fallback[4]
         } else withContext(Dispatchers.Default) {
             val half = image.height / 2
             fun tone(y: Int) = accentColorFromBitmap(android.graphics.Bitmap.createBitmap(image, 0, y, image.width, half))
@@ -30,22 +30,26 @@ fun PlayerMeshBackground(coverUrl: String?, seed: Int, isPlaying: Boolean, modif
         }
     }
     val drift = remember { Animatable(0f) }
-    LaunchedEffect(isPlaying) {
-        while (isPlaying) {
+    val moving = isPlaying && com.wye.orbis.ui.theme.LocalAppearance.current.fluid
+    LaunchedEffect(moving) {
+        while (moving) {
             val end = if (drift.value < .5f) 1f else 0f
             drift.animateTo(end, tween(12500, easing = FastOutSlowInEasing))
         }
     }
     Crossfade(tones, modifier.clipToBounds().background(Color.Black), tween(580), label = "artwork") { (a, b) ->
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(a.copy(.68f), b.copy(.50f), Color(0xFF090A10))))) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(a.copy(.96f), lerp(a,b,.55f).copy(.66f), lerp(Color(0xFF090A10), a, .25f))))) {
             Box(Modifier.fillMaxSize().graphicsLayer {
-                translationX = size.width * (drift.value - .5f) * .32f
-                scaleX = 1.4f
+                rotationZ = (drift.value - .5f) * 23f
+                translationX = size.width * (drift.value - .5f) * .46f
+                // Keep the rectangular layer outside the viewport throughout its rotation.
+                scaleX = 2.15f
+                scaleY = 1.22f
             }.drawWithCache {
-                val light = Brush.radialGradient(listOf(a.copy(.76f), a.copy(0f)),
+                val light = Brush.radialGradient(listOf(lerp(a, Color.White, .32f).copy(.88f), a.copy(0f)),
                     Offset(size.width * .28f, size.height * .26f), size.height * .65f)
-                val low = Brush.radialGradient(listOf(b.copy(.63f), b.copy(0f)),
-                    Offset(size.width * .79f, size.height * .63f), size.height * .51f)
+                val low = Brush.radialGradient(listOf(b.copy(.79f), b.copy(0f)),
+                    Offset(size.width * .86f, size.height * .52f), size.height * .51f)
                 onDrawBehind { drawRect(light); drawRect(low) }
             })
         }

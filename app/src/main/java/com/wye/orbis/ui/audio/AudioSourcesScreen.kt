@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.audio
 
+import com.wye.netease.NetEase
+
 import com.wye.orbis.ui.components.frostedScroll
 
 import android.net.Uri
@@ -69,12 +71,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
-/**
- * 音源管理页：
- * - 列表：已导入音源名称 / 版本 / 启用开关 / 删除；
- * - 右上 + 号导入：文件导入（JSON）、链接导入（JSON 地址）、扫码导入（占位，后续接入）；
- * - 导入后立即解析校验格式，失败给出错误提示不崩溃，不内置任何音源、不保存 cookie。
- */
+/** 管理预装插件与 JSON 音源。账号网页会话由对应插件隔离管理。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AudioSourcesScreen(
     onBack: () -> Unit,
@@ -106,7 +104,19 @@ fun AudioSourcesScreen(
     var linkInput by remember { mutableStateOf("") }
     var linkError by remember { mutableStateOf<String?>(null) }
     var linkImporting by remember { mutableStateOf(false) }
-    var scanNotice by remember { mutableStateOf(false) }
+    val cloud = rememberCloudAccount()
+    val library by store.personal.collectAsStateWithLifecycle(initialValue = null)
+    var pending by remember { mutableStateOf<CloudAction?>(null) }
+    pending?.let { action ->
+        val removing = action == CloudAction.Remove
+        OrbisDialog(onDismissRequest = { pending = null }, containerColor = SurfaceElevated,
+            title = { Text(if (removing) "移除网易云音乐？" else "退出网易云音乐？") },
+            text = { Text("会清除此设备的登录状态和同步的歌单列表。云端歌单不受影响。") },
+            confirmButton = { TextButton({ pending = null; cloud(action) }) {
+                Text(if (removing) "移除" else "退出", color = SystemRed)
+            } },
+            dismissButton = { TextButton({ pending = null }) { Text("取消") } })
+    }
 
     suspend fun importText(text: String): Result<MusicSourceConfig> {
         val parsed = MusicSourceParser.parse(text)
@@ -215,15 +225,16 @@ fun AudioSourcesScreen(
                         SfIcon(systemName = "music.note", contentDescription = null, tint = LabelSecondary, size = 26.dp)
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("还没有导入音源", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("还没有安装音源", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "点右上角 + 从文件或链接导入音源 JSON。\n需要包含 name、version、baseUrl 与 endpoints（search / playlists / playUrl / lyrics）。",
+                        text = "从插件市场安装网易云音乐，或导入自定义音源。",
                         color = LabelSecondary,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
+                    TextButton({ showMethodDialog = true }) { Text("打开插件市场") }
                     Spacer(Modifier.height(24.dp))
                 }
             } else {
@@ -236,7 +247,7 @@ fun AudioSourcesScreen(
                         .padding(top = 8.dp, bottom = 32.dp),
                 ) {
                     Text(
-                        text = "已导入 ${sources.size} 个音源 · 关闭开关可临时停用",
+                        text = "已安装 ${sources.size} 个音源 · 关闭开关可临时停用",
                         color = LabelSecondary,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 10.dp),
@@ -251,7 +262,8 @@ fun AudioSourcesScreen(
                                 }
                             },
                             onDelete = {
-                                scope.launch {
+                                if (source.id == NetEase.ID) pending = CloudAction.Remove
+                                else scope.launch {
                                     store.delete(source.id)
                                     app.container.musicRepository.account.check(store.snapshot())
                                     bannerIsError = false
@@ -260,7 +272,17 @@ fun AudioSourcesScreen(
                             },
                         )
                         if (source.enabled) {
-                            if (source.oauth != null || source.qrLogin != null) {
+                            if (source.id == NetEase.ID) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton({ cloud(CloudAction.Sync) }, Modifier.weight(1f)) {
+                                        Text(library?.let { "${it.name} · 同步歌单" } ?: "登录网易云音乐并同步歌单",
+                                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    }
+                                    TextButton({ pending = CloudAction.Logout }) {
+                                        Text(if (library == null) "清除会话" else "退出登录", color = LabelSecondary)
+                                    }
+                                }
+                            } else if (source.oauth != null || source.qrLogin != null) {
                                 androidx.compose.material3.TextButton({ selectedAccount = source.id }) {
                                     Text(if (signedIn == source.id) "已登录 · 管理账号" else "登录 · ${source.name}")
                                 }
@@ -274,58 +296,47 @@ fun AudioSourcesScreen(
         }
     }
 
-    // 导入方式选择
     if (showMethodDialog) {
-        OrbisDialog(
-            onDismissRequest = { showMethodDialog = false },
-            containerColor = SurfaceElevated,
-            title = { Text("导入音源", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column {
-                    ImportMethodRow(
-                        symbolName = "folder",
-                        title = "从文件导入",
-                        subtitle = "选择本地 JSON 音源描述文件",
-                        enabled = true,
-                        onClick = {
-                            showMethodDialog = false
-                            runCatching { filePicker.launch(arrayOf("*/*")) }.onFailure {
-                                bannerIsError = true
-                                banner = "无法打开文件选择器：${it.message ?: "未知错误"}"
-                            }
-                        },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ImportMethodRow(
-                        symbolName = "link",
-                        title = "从链接导入",
-                        subtitle = "输入 http(s) 链接获取 JSON 内容",
-                        enabled = true,
-                        onClick = {
-                            showMethodDialog = false
-                            linkError = null
-                            showLinkDialog = true
-                        },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ImportMethodRow(
-                        symbolName = "qrcode.viewfinder",
-                        title = "扫码导入",
-                        subtitle = "暂未开放，后续版本接入",
-                        enabled = false,
-                        onClick = {
-                            showMethodDialog = false
-                            scanNotice = true
-                        },
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMethodDialog = false }) {
-                    Text("取消", color = LabelSecondary, fontSize = 15.sp)
-                }
-            },
-        )
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showMethodDialog = false }, containerColor = PureBlack,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+                Text("插件市场", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = LabelPrimary)
+                Spacer(Modifier.height(16.dp))
+                val installed = sources.any { it.id == NetEase.ID }
+                ImportMethodRow("music.note", "网易云音乐",
+                    if (installed) "已安装" else "安装 · 搜索、精选歌单、官网账号同步",
+                    enabled = !installed, onClick = {
+                        scope.launch { store.installNetEase(); showMethodDialog = false }
+                    })
+                Text("自定义音源", Modifier.padding(vertical = 14.dp), color = LabelSecondary)
+                ImportMethodRow(
+                    symbolName = "folder",
+                    title = "从文件导入",
+                    subtitle = "选择本地 JSON 音源描述文件",
+                    enabled = true,
+                    onClick = {
+                        showMethodDialog = false
+                        runCatching { filePicker.launch(arrayOf("*/*")) }.onFailure {
+                            bannerIsError = true
+                            banner = "无法打开文件选择器：${it.message ?: "未知错误"}"
+                        }
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
+                ImportMethodRow(
+                    symbolName = "link",
+                    title = "从链接导入",
+                    subtitle = "输入 http(s) 链接获取 JSON 内容",
+                    enabled = true,
+                    onClick = {
+                        showMethodDialog = false
+                        linkError = null
+                        showLinkDialog = true
+                    },
+                )
+            }
+        }
     }
 
     // 链接导入
@@ -435,19 +446,6 @@ fun AudioSourcesScreen(
         )
     }
 
-    if (scanNotice) {
-        OrbisDialog(
-            onDismissRequest = { scanNotice = false },
-            containerColor = SurfaceElevated,
-            title = { Text("扫码导入暂未开放", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("当前版本先支持文件导入与链接导入，扫码导入入口已预留，后续版本接入。", color = LabelSecondary, fontSize = 14.sp, lineHeight = 20.sp) },
-            confirmButton = {
-                TextButton(onClick = { scanNotice = false }) {
-                    Text("知道了", color = SystemBlue, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -513,7 +511,7 @@ private fun SourceRow(
                 checked = source.enabled,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = LabelPrimary,
+                    checkedThumbColor = androidx.compose.ui.graphics.Color.White,
                     checkedTrackColor = SystemBlue,
                     checkedBorderColor = SystemBlue,
                     uncheckedThumbColor = LabelSecondary,
@@ -531,7 +529,7 @@ private fun SourceRow(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = source.baseUrl,
+            text = if (source.id == NetEase.ID) "预装插件 · 网易云音乐官网登录" else source.baseUrl,
             color = LabelSecondary.copy(alpha = 0.85f),
             fontSize = 11.sp,
             maxLines = 1,
@@ -539,7 +537,7 @@ private fun SourceRow(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "接口：搜索 / 歌单 / 播放地址 / 歌词",
+            text = "搜索 · 歌单 · 播放 · 歌词",
             color = LabelSecondary.copy(alpha = 0.85f),
             fontSize = 11.sp,
         )

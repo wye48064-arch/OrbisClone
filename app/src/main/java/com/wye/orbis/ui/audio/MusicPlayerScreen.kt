@@ -2,6 +2,16 @@ package com.wye.orbis.ui.audio
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,6 +23,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.shadow
+import kotlin.math.abs
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -180,8 +194,8 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
     }
 
     // 歌词模式：控制区 3 秒无操作淡出
-    LaunchedEffect(lyricsMode, controlsVisible, lastInteraction) {
-        if (lyricsMode && controlsVisible) {
+    LaunchedEffect(lyricsMode, isPlaying, controlsVisible, lastInteraction, queueOpen, moreOpen, options) {
+        if (lyricsMode && isPlaying && controlsVisible && !queueOpen && !moreOpen && options == null) {
             val remaining = 3000L - (SystemClock.uptimeMillis() - lastInteraction)
             if (remaining > 0) delay(remaining)
             if (SystemClock.uptimeMillis() - lastInteraction >= 2950L) {
@@ -269,8 +283,13 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                 )
                 .graphicsLayer { translationY = dragOffset },
         ) {
-            if (!lyricsMode) {
                 PlayerMainContent(
+                    lyricsMode = lyricsMode,
+                    lyrics = lyrics,
+                    offsetMs = offset,
+                    showControls = controlsVisible || !isPlaying,
+                    wake = ::wake,
+                    seekLine = { time -> wake(); queueManager.seekTo(time); positionMs = time },
                     track = current,
                     isPlaying = isPlaying,
                     isLoading = isLoading,
@@ -314,7 +333,7 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                         queueManager.setVolume(v)
                         wake()
                     },
-                    onOpenLyrics = { wake(); lyricsMode = true; controlsVisible = true },
+                    onOpenLyrics = { wake(); lyricsMode = !lyricsMode },
                     onOpenQueue = { wake(); queueOpen = true },
                     extraEntries = listOf(
                         GlassMenuEntry("歌词来源与时间校准") { moreOpen = false; options = "lyrics" },
@@ -333,30 +352,6 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                     ),
                     onRetry = { wake(); queueManager.togglePlayPause() },
                 )
-            } else {
-                LyricsModeContent(
-                    track = current,
-                    isPlaying = isPlaying,
-                    isLoading = isLoading,
-                    lyrics = lyrics,
-                    offsetMs = offset,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    controlsVisible = controlsVisible,
-                    onWake = { wake() },
-                    onCloseLyrics = { wake(); lyricsMode = false },
-                    onSeekTo = { lineStart ->
-                        wake()
-                        queueManager.seekTo(lineStart)
-                        positionMs = lineStart
-                    },
-                    onTogglePlay = { wake(); queueManager.togglePlayPause() },
-                    onPrevious = { wake(); queueManager.playPrevious() },
-                    onNext = { wake(); queueManager.playNext() },
-                    onDismiss = onDismiss,
-                    onOpenQueue = { wake(); queueOpen = true },
-                )
-            }
         }
                 },
             )
@@ -430,6 +425,12 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
 
 @Composable
 private fun PlayerMainContent(
+    lyricsMode: Boolean,
+    lyrics: ParsedLyrics?,
+    offsetMs: Long,
+    showControls: Boolean,
+    wake: () -> Unit,
+    seekLine: (Long) -> Unit,
     track: MusicTrack,
     isPlaying: Boolean,
     isLoading: Boolean,
@@ -466,136 +467,153 @@ private fun PlayerMainContent(
     )
     val progress = dragFraction ?: if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val shownPosition = if (dragFraction != null) (dragFraction * durationMs).toLong() else positionMs
-    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-    val coverSize = minOf(screenWidth - 48.dp, (screenHeight - 386.dp).coerceAtLeast(132.dp), 480.dp)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .then(if (screenHeight < 610.dp) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-    ) {
-        // 顶部：下滑关闭按钮
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlainAudioIcon(
-                systemName = "chevron.down",
-                contentDescription = "收起播放页（可下滑关闭）",
-                onClick = onDismiss,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = if (track.isPlaceholder) "占位示例" else "正在播放",
-                color = LabelPrimary.copy(alpha = 0.72f),
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.width(8.dp))
+    val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val short = height < 560
+    val controlsAlpha by animateFloatAsState(if (!lyricsMode || showControls) 1f else 0f, tween(280), label = "controls")
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        .then(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+        Box(Modifier.fillMaxWidth().height(32.dp).clickable(onClickLabel = "收起播放页", onClick = onDismiss),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(58.dp, 5.dp).background(Color.White.copy(.52f), CircleShape))
         }
+        var direction by remember { mutableFloatStateOf(1f) }
+        AnimatedContent(
+            targetState = lyricsMode,
+            modifier = Modifier.fillMaxWidth().then(if (short) Modifier else Modifier.weight(1f)),
+            transitionSpec = {
+                val shift = if (targetState) 1 else -1
+                (slideInVertically(tween(410)) { shift * it / 6 } + fadeIn(tween(270, 75)) +
+                    scaleIn(tween(380), initialScale = .93f)) togetherWith
+                    (slideOutVertically(tween(290)) { -shift * it / 7 } + fadeOut(tween(180)) +
+                        scaleOut(tween(280), targetScale = .86f))
+            }, label = "cover to lyrics"
+        ) { showingLyrics ->
+            Column(if (short) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
+                if (!showingLyrics) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()
+                        .then(if (short) Modifier.height(220.dp) else Modifier.weight(1f))
+                        .padding(horizontal = 24.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        val side = minOf(maxWidth, maxHeight, 495.dp)
+                        var drag by remember(track.id) { mutableFloatStateOf(0f) }
+                        val animatedDrag by animateFloatAsState(drag, spring(stiffness = 840f), label = "artwork drag")
+                        val next by androidx.compose.runtime.rememberUpdatedState(onNext)
+                        val previous by androidx.compose.runtime.rememberUpdatedState(onPrevious)
+                        Box(Modifier.size(side).graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                            translationX = animatedDrag * .66f
+                            rotationZ = animatedDrag / size.width.coerceAtLeast(1f) * 6f
+                        }.shadow(if (isPlaying) 24.dp else 12.dp, RoundedCornerShape(17.dp))
+                            .clip(RoundedCornerShape(17.dp))
+                            .pointerInput(track.id) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drag = 0f },
+                                    onDragCancel = { drag = 0f },
+                                    onDragEnd = {
+                                        if (abs(drag) > size.width * .30f) {
+                                            direction = if (drag < 0f) 1f else -1f
+                                            if (drag < 0f) next() else previous()
+                                        }
+                                        drag = 0f
+                                    },
+                                ) { change, dx -> change.consume(); drag += dx }
+                            }.clickable(onClickLabel = "查看歌词", onClick = onOpenLyrics)) {
+                            AnimatedContent(track, transitionSpec = {
+                                (slideInHorizontally(tween(370)) { (direction * it).toInt() } + fadeIn(tween(200))) togetherWith
+                                    (slideOutHorizontally(tween(370)) { (-direction * it).toInt() } + fadeOut(tween(270)))
+                            }, label = "playing artwork") { song ->
+                                AudioCover(song.coverUrl, seedFor(song.id), Modifier.fillMaxSize(), 17.dp)
+                            }
+                        }
+                    }
+                }
+                // 左歌名歌手，右爱心 / ···
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showingLyrics) {
+                        AudioCover(track.coverUrl, seedFor(track.id), Modifier.size(64.dp).clickable(onClick = onOpenLyrics), 9.dp)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            color = LabelPrimary,
+                            fontSize = if (showingLyrics) 18.sp else 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = track.artist,
+                            color = Color.White.copy(.76f),
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
+                    PlainAudioIcon(
+                        systemName = if (liked) "heart.fill" else "heart",
+                        contentDescription = if (liked) "取消收藏" else "收藏",
+                        onClick = onToggleLike,
+                        tint = if (liked) SystemBlue else LabelPrimary,
+                        iconSize = 20.dp,
+                    )
+                    Box {
+                        PlainAudioIcon(
+                            systemName = "ellipsis",
+                            contentDescription = "更多",
+                            onClick = { onMoreOpenChange(true) },
+                            tint = LabelPrimary,
+                            iconSize = 20.dp,
+                        )
+                        GlassPopupMenu(
+                            expanded = moreOpen,
+                            onDismissRequest = { onMoreOpenChange(false) },
+                            entries = listOf(
+                                GlassMenuEntry("歌词") { onMoreOpenChange(false); onOpenLyrics() },
+                                GlassMenuEntry("播放队列") { onMoreOpenChange(false); onOpenQueue() },
+                            ) + extraEntries,
+                        )
+                    }
+                }
 
-        Spacer(Modifier.height(8.dp))
+                if (error != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp)
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LabelPrimary.copy(alpha = 0.12f))
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = error,
+                            color = LabelPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("重试", color = SystemBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
 
-        // 大封面：暂停缩 0.92
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(coverSize)
-                    .graphicsLayer {
-                        scaleX = coverScale
-                        scaleY = coverScale
-                    },
-            ) {
-                AudioCover(
-                    coverUrl = track.coverUrl,
-                    seed = seedFor(track.id),
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 18.dp,
-                )
+                if (showingLyrics) {
+                    LyricPane(lyrics, offsetMs, positionMs, seekLine,
+                        Modifier.fillMaxWidth().then(if (short) Modifier.height(250.dp) else Modifier.weight(1f)))
+                }
             }
         }
-
-        Spacer(Modifier.height(20.dp))
-
-        // 左歌名歌手，右爱心 / ···
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    color = LabelPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = track.artist,
-                    color = LabelSecondary,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
-            PlainAudioIcon(
-                systemName = if (liked) "heart.fill" else "heart",
-                contentDescription = if (liked) "取消收藏" else "收藏",
-                onClick = onToggleLike,
-                tint = if (liked) SystemBlue else LabelPrimary,
-                iconSize = 20.dp,
-            )
-            Box {
-                PlainAudioIcon(
-                    systemName = "ellipsis",
-                    contentDescription = "更多",
-                    onClick = { onMoreOpenChange(true) },
-                    tint = LabelPrimary,
-                    iconSize = 20.dp,
-                )
-                GlassPopupMenu(
-                    expanded = moreOpen,
-                    onDismissRequest = { onMoreOpenChange(false) },
-                    entries = listOf(
-                        GlassMenuEntry("歌词") { onMoreOpenChange(false); onOpenLyrics() },
-                        GlassMenuEntry("播放队列") { onMoreOpenChange(false); onOpenQueue() },
-                    ) + extraEntries,
-                )
-            }
-        }
-
-        if (error != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp)
-                    .padding(top = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LabelPrimary.copy(alpha = 0.12f))
-                    .clickable(onClick = onRetry)
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = error,
-                    color = LabelPrimary,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("重试", color = SystemBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        Spacer(Modifier.weight(1f))
-
+        Box(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = controlsAlpha }.padding(top = 16.dp)) {
         // 粗进度条 6dp，无圆点
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
             AudioProgressBar(
@@ -613,7 +631,7 @@ private fun PlayerMainContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(formatMillisClock(shownPosition), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
-                Text(formatMillisClock(durationMs), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
+                Text("−" + formatMillisClock((durationMs - shownPosition).coerceAtLeast(0L)), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
             }
         }
 
@@ -635,7 +653,7 @@ private fun PlayerMainContent(
                 contentDescription = "上一首",
                 tint = LabelPrimary,
                 size = 29.dp,
-                onClick = onPrevious,
+                onClick = { direction = -1f; onPrevious() },
             )
             PlainAudioSlot(
                 onClick = onTogglePlay,
@@ -657,7 +675,7 @@ private fun PlayerMainContent(
                 contentDescription = "下一首",
                 tint = LabelPrimary,
                 size = 29.dp,
-                onClick = onNext,
+                onClick = { direction = 1f; onNext() },
             )
             RepeatControl(
                 repeatOne = repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE,
@@ -690,8 +708,11 @@ private fun PlayerMainContent(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 14.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            BottomPillButton(symbolName = "bubble.left", label = "歌词", onClick = onOpenLyrics, modifier = Modifier.weight(1f))
+            BottomPillButton(symbolName = if (lyricsMode) "square.stack" else "bubble.left", label = if (lyricsMode) "封面" else "歌词", onClick = onOpenLyrics, modifier = Modifier.weight(1f))
             BottomPillButton(symbolName = "list.bullet", label = "队列", onClick = onOpenQueue, modifier = Modifier.weight(1f))
+        }
+        }
+        if (lyricsMode && !showControls) Box(Modifier.matchParentSize().clickable(onClick = wake))
         }
     }
 }
@@ -759,23 +780,12 @@ private fun BottomPillButton(
 /* ------------------------------ 歌词模式 ------------------------------ */
 
 @Composable
-private fun LyricsModeContent(
-    track: MusicTrack,
-    isPlaying: Boolean,
-    isLoading: Boolean,
+private fun LyricPane(
     lyrics: ParsedLyrics?,
     offsetMs: Long,
     positionMs: Long,
-    durationMs: Long,
-    controlsVisible: Boolean,
-    onWake: () -> Unit,
-    onCloseLyrics: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onTogglePlay: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onDismiss: () -> Unit,
-    onOpenQueue: () -> Unit,
+    modifier: Modifier,
 ) {
     val lines = lyrics?.lines.orEmpty()
     val lyricPosition = positionMs - offsetMs
@@ -806,58 +816,8 @@ private fun LyricsModeContent(
         }
     }
 
-    val controlsAlpha by animateFloatAsState(
-        targetValue = if (controlsVisible) 1f else 0f,
-        animationSpec = tween(320),
-        label = "lyrics-controls-alpha",
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        // 左上小封面 + 歌曲信息
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AudioCover(
-                coverUrl = track.coverUrl,
-                seed = seedFor(track.id),
-                modifier = Modifier.size(48.dp),
-                cornerRadius = 10.dp,
-            )
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    color = LabelPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = track.artist,
-                    color = LabelSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            PlainAudioIcon(
-                systemName = "chevron.down",
-                contentDescription = "退出歌词模式",
-                onClick = onCloseLyrics,
-                iconSize = 18.dp,
-            )
-        }
-
         // 歌词列表
-        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+        Box(modifier.padding(top = 8.dp)) {
             when {
                 lyrics == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(24.dp), color = LabelPrimary, strokeWidth = 2.5.dp)
@@ -889,64 +849,6 @@ private fun LyricsModeContent(
                 }
             }
         }
-
-        // 底部控制区：3 秒无操作淡出，点任意空白/按钮唤回；淡出后拦截触摸只负责唤回，避免误触隐藏按钮
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = controlsAlpha }
-                .then(
-                    if (!controlsVisible) {
-                        Modifier.pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).consume()
-                                onWake()
-                            }
-                        }
-                    } else Modifier,
-                )
-                .padding(horizontal = 22.dp)
-                .padding(bottom = 8.dp),
-        ) {
-            val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-            AudioProgressBar(
-                fraction = progress,
-                modifier = Modifier.fillMaxWidth(),
-                height = 5.dp,
-                trackColor = LabelPrimary.copy(alpha = 0.25f),
-                fillColor = LabelPrimary,
-                onSeek = { f ->
-                    onWake()
-                    if (durationMs > 0L) onSeekTo((f * durationMs).toLong())
-                },
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ControlIcon("backward.end.fill", "上一首", LabelPrimary, 26.dp, onPrevious)
-                PlainAudioSlot(
-                    onClick = onTogglePlay,
-                    buttonSize = 54.dp,
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(Modifier.size(21.dp), color = LabelPrimary, strokeWidth = 2.3.dp)
-                    } else {
-                        SfIcon(
-                            systemName = if (isPlaying) "pause.fill" else "play.fill",
-                            contentDescription = if (isPlaying) "暂停" else "播放",
-                            tint = LabelPrimary,
-                            size = 23.dp,
-                        )
-                    }
-                }
-                ControlIcon("forward.end.fill", "下一首", LabelPrimary, 26.dp, onNext)
-                ControlIcon("list.bullet", "播放队列", LabelPrimary, 19.dp, onOpenQueue)
-            }
-        }
-    }
 }
 
 /**

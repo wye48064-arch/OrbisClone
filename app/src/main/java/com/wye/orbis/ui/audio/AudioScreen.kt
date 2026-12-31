@@ -1,6 +1,14 @@
 package com.wye.orbis.ui.audio
 
+import com.wye.netease.NetEase
+
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -81,7 +89,8 @@ fun AudioScreen(
         }
     }
     val addLocal = { choose.launch(arrayOf("audio/*")) }
-    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AudioPage.Recommended) }
+    val startPage = com.wye.orbis.ui.theme.LocalAppearance.current.audioStart
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AudioPage.entries[startPage]) }
 
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var requested by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -99,12 +108,54 @@ fun AudioScreen(
     }
 
     OrbisGlassPage {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PureBlack),
-        ) {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
+        val density = LocalDensity.current
+        var toolbar by remember { mutableStateOf(0.dp) }
+        pages.SaveableStateProvider(page.name) {
+            val list = rememberLazyListState()
+            val edge = rememberGlasmioHeaderScrollEdgeState(list)
+            DisposableEffect(page) { barLink.expand(); onDispose {} }
+            GlasmioPinnedPage(
+                title = "", bottomPadding = 0.dp, modifier = Modifier.fillMaxSize(),
+                backgroundColor = PureBlack, topBarBlurProgressProvider = { edge.value },
+                content = { padding ->
+                    val top = maxOf(toolbar, padding.calculateTopPadding()) + 8.dp
+                    when (page) {
+                        AudioPage.Recommended -> RecommendedPage(
+                            addLocal = addLocal,
+                            barLink = barLink,
+                            list = list,
+                            inset = top,
+                            vm = vm,
+                            onOpenSources = onOpenSources,
+                            onOpenCollection = onOpenCollection,
+                            onPlay = playAndOpen,
+                        )
+                        AudioPage.Explore -> ExplorePage(
+                            onOpenCollection = onOpenCollection,
+                            barLink = barLink,
+                            list = list,
+                            inset = top,
+                            vm = vm,
+                            onPlay = playAndOpen,
+                        )
+                        AudioPage.Library -> LibraryPage(
+                            barLink = barLink,
+                            list = list,
+                            inset = top,
+                            vm = vm,
+                            onOpenSources = onOpenSources,
+                            onOpenCollection = onOpenCollection,
+                            onOpenList = onOpenList,
+                            onPlay = playAndOpen,
+                        )
+                    }
+                },
+            )
+        }
+            Row(Modifier.fillMaxWidth()
+                .onSizeChanged { toolbar = with(density) { it.height.toDp() } }
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                .statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     MusicSourceButton(vm, addLocal, onOpenSources)
@@ -117,35 +168,6 @@ fun AudioScreen(
                 Spacer(Modifier.width(8.dp))
                 OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
-            Text(page.label, Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp),
-                color = LabelPrimary, fontSize = 32.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            pages.SaveableStateProvider(page.name) {
-                when (page) {
-                    AudioPage.Recommended -> RecommendedPage(
-                        addLocal = addLocal,
-                        barLink = barLink,
-                        vm = vm,
-                        onOpenSources = onOpenSources,
-                        onOpenCollection = onOpenCollection,
-                        onPlay = playAndOpen,
-                    )
-                    AudioPage.Explore -> ExplorePage(
-                        onOpenCollection = onOpenCollection,
-                        barLink = barLink,
-                        vm = vm,
-                        onPlay = playAndOpen,
-                    )
-                    AudioPage.Library -> LibraryPage(
-                        barLink = barLink,
-                        vm = vm,
-                        onOpenSources = onOpenSources,
-                        onOpenCollection = onOpenCollection,
-                        onOpenList = onOpenList,
-                        onPlay = playAndOpen,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -191,6 +213,9 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
     val all by vm.sources.collectAsStateWithLifecycle()
     val options = all.filter { it.enabled }
     val selected = options.find { it.id == id }
+    val cloud = rememberCloudAccount()
+    val cloudEnabled = options.any { it.id == NetEase.ID } && (id.isEmpty() || id == NetEase.ID)
+    val library by vm.personal.collectAsStateWithLifecycle()
     val login by vm.account.signedIn.collectAsStateWithLifecycle()
     var showAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val target = selected?.takeIf { it.oauth != null || it.qrLogin != null } ?: options.find { it.id == login }
@@ -199,7 +224,7 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
     val choices = listOf("" to "全部音源", LOCAL_MUSIC to "本地音乐") + options.map { it.id to it.name }
     val title = choices.find { it.first == id }?.second ?: "全部音源"
     GlasmioMenu(expanded = expanded, onExpandedChange = { expanded = it },
-        itemCount = choices.size + 2 + (if (target != null) 1 else 0),
+        itemCount = choices.size + 2 + (if (target != null) 1 else 0) + (if (cloudEnabled) 1 else 0),
         anchor = { open ->
             GlasmioButton(onClick = open) {
                 Text(title, Modifier.widthIn(max = 130.dp), color = LabelPrimary, fontSize = 15.sp,
@@ -210,6 +235,10 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
         }) { backdrop, close ->
         choices.forEach { (key, name) ->
             GlasmioMenuItem(name, { close(); vm.select(key) }, systemName = if (id == key) "checkmark" else "music.note", backdrop = backdrop)
+        }
+        if (cloudEnabled) {
+            GlasmioMenuItem(if (library == null) "登录网易云音乐" else "同步网易云歌单",
+                { close(); cloud(CloudAction.Sync) }, systemName = "person", backdrop = backdrop)
         }
         if (target != null) {
             val label = if (target.id == login) "已登录" else "登录"

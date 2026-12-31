@@ -2,6 +2,7 @@ package com.wye.orbis.ui.settings
 
 import android.content.Context
 import android.net.Uri
+import io.github.neoruaa.glasmio.icons.SfIcon
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,14 +64,17 @@ fun SettingsGroupScreen(group: SettingsGroup, onBack: () -> Unit, onOpenAudioSou
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (group) {
                     SettingsGroup.Appearance -> {
-                        Options("颜色模式", listOf("跟随系统", "浅色磨砂", "深色磨砂"), appearance.mode) {
+                        Options("颜色模式", listOf("跟随系统", "浅色", "深色"), appearance.mode) {
                             prefs.edit().putInt("home", it).apply()
                         }
+                        Toggle("播放器流动背景", appearance.fluid) { prefs.edit().putBoolean("fluid", it).apply() }
                         Toggle("莫奈取色", appearance.monet) { prefs.edit().putBoolean("monet", it).apply() }
-                        Panel {
-                            accents.forEachIndexed { i, (name, color) ->
-                                Choice(name, appearance.monet && i == appearance.accent, color) {
-                                    prefs.edit().putInt("accent", i).putBoolean("monet", true).apply()
+                        androidx.compose.animation.AnimatedVisibility(appearance.monet) {
+                            Panel {
+                                accents.forEachIndexed { i, (name, color) ->
+                                    Choice(name, appearance.monet && i == appearance.accent, color) {
+                                        prefs.edit().putInt("accent", i).putBoolean("monet", true).apply()
+                                    }
                                 }
                             }
                         }
@@ -106,6 +110,16 @@ fun SettingsGroupScreen(group: SettingsGroup, onBack: () -> Unit, onOpenAudioSou
                         val shuffle by queue.shuffleEnabled.collectAsStateWithLifecycle()
                         val repeat by queue.repeatMode.collectAsStateWithLifecycle()
                         val minutes by music.sleepMinutes.collectAsStateWithLifecycle()
+                        Options("音库默认页面", listOf("首页", "发现", "媒体库"), appearance.audioStart) {
+                            prefs.edit().putInt("audioStart", it).apply()
+                        }
+                        Toggle("在书库和影库自动隐藏迷你条", appearance.hideMiniInLibraries) {
+                            prefs.edit().putBoolean("hideMiniInLibraries", it).apply()
+                        }
+                        Caption("隐藏时音乐继续播放。点迷你条的关闭按钮会结束播放并保留历史进度。")
+                        Toggle("播放超过 3 秒，上一首先从头播放", appearance.restartPrevious) {
+                            prefs.edit().putBoolean("restartPrevious", it).apply()
+                        }
                         Toggle("随机播放", shuffle) { queue.toggleShuffle() }
                         Options("循环播放", listOf("关闭", "单曲循环", "列表循环"), repeat, queue::setRepeatMode)
                         val times = listOf(0, 15, 30, 45, 60)
@@ -118,9 +132,14 @@ fun SettingsGroupScreen(group: SettingsGroup, onBack: () -> Unit, onOpenAudioSou
                     SettingsGroup.Security -> {
                         val account = app.musicRepository.account
                         val login by account.signedIn.collectAsStateWithLifecycle()
-                        Caption(if (login == null) "未登录音源账号" else "当前授权仅在本次应用运行期间有效")
+                        val cloud by app.musicSourceStore.personal.collectAsStateWithLifecycle(initialValue = null)
+                        Caption(when {
+                            cloud != null -> "网易云音乐 · 已同步 ${cloud?.playlists?.size} 个歌单"
+                            login != null -> "自定义音源授权在本次应用运行期间有效"
+                            else -> "暂无已同步账号"
+                        })
                         Action("管理音源账号", onOpenAudioSources)
-                        if (login != null) Action("退出音乐账号") { account.logout() }
+                        if (login != null) Action("退出自定义音源账号") { account.logout() }
                         Action("清除影视搜索记录") {
                             confirmation = "清除全部影视搜索记录？" to suspend { app.videoLibraryStore.clearSearches() }
                         }
@@ -220,10 +239,39 @@ private fun Choice(label: String, checked: Boolean, color: Color? = null, click:
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Options(label: String, items: List<String>, selected: Int, change: (Int) -> Unit) {
-    Caption(label)
-    Panel { items.forEachIndexed { i, name -> Choice(name, selected == i) { change(i) } } }
+    var open by remember { mutableStateOf(false) }
+    Panel {
+        Row(Modifier.fillMaxWidth().clickable { open = true }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), color = LabelPrimary)
+            Text(items.getOrNull(selected).orEmpty(), color = LabelSecondary, fontSize = 15.sp)
+            Spacer(Modifier.width(8.dp))
+            SfIcon("chevron.down", null, tint = LabelSecondary, size = 12.dp)
+        }
+    }
+    if (open) ModalBottomSheet(
+        onDismissRequest = { open = false }, containerColor = PureBlack,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), color = LabelPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                IconButton({ open = false }) { SfIcon("xmark", "关闭", tint = LabelPrimary, size = 16.dp) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Panel {
+                items.forEachIndexed { i, name ->
+                    Choice(name, selected == i) { open = false; change(i) }
+                    if (i < items.lastIndex) HorizontalDivider(Modifier.padding(start = 16.dp), color = Separator)
+                }
+            }
+        }
+    }
 }
 
 private fun transfer(context: Context, uri: Uri, restore: Boolean) {
@@ -242,7 +290,7 @@ private fun transfer(context: Context, uri: Uri, restore: Boolean) {
         JSONObject(String(buffer, 0, size)).also { json -> require(json.getInt("orbisPreferences") == 1) }
     } else JSONObject().put("orbisPreferences", 1)
     val changes = listOf(
-        Triple(app, mapOf("home" to (0..2), "start" to (0..3), "accent" to accents.indices), listOf("monet", "compact")),
+        Triple(app, mapOf("home" to (0..2), "start" to (0..3), "accent" to accents.indices, "audioStart" to (0..2)), listOf("monet", "compact", "hideMiniInLibraries", "fluid", "restartPrevious")),
         Triple(books, mapOf("theme" to (0..2), "size" to (14..32), "spacing" to (4..20)), listOf("serif"))
     ).map { (store, numbers, flags) ->
         val edit = store.edit()

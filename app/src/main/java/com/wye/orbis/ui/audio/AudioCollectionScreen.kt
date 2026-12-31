@@ -116,7 +116,7 @@ fun AudioCollectionScreen(
             ) {
                 Text("未找到该$label", color = LabelPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text("它可能来自已删除/停用的音源，或音源未返回该内容。", color = LabelSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                Text(if (id.startsWith(com.wye.netease.NetEase.ID + ":")) "当前只能查看网易云公开的歌单内容。请检查网络和音源状态。" else "请检查网络和音源状态。", color = LabelSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
             }
         } else {
             val data = collection!!
@@ -153,7 +153,7 @@ fun AudioCollectionScreen(
                 if (tracks.isEmpty()) {
                     item(key = "empty-tracks") {
                         Text(
-                            text = "该$label 暂无可播放曲目" + if (data.isPlaceholder) "" else "（音源可在歌单接口中内嵌 tracks）",
+                            text = "该$label 暂无可播放曲目",
                             color = LabelSecondary,
                             fontSize = 13.sp,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
@@ -238,6 +238,7 @@ private fun CollectionHero(
             text = data.title,
             color = LabelPrimary,
             fontSize = 25.sp,
+            lineHeight = 31.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -255,7 +256,8 @@ private fun CollectionHero(
             )
         }
         Text(
-            text = "$kindLabel · ${data.trackCount} 首" + if (data.isPlaceholder) " · 占位示例" else "",
+            text = if (data.id.startsWith(com.wye.netease.NetEase.ID + ":")) "网易云音乐 · 公开曲目 ${data.tracks.size} 首"
+                else "$kindLabel · ${data.trackCount} 首",
             color = LabelSecondary.copy(alpha = 0.86f),
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 4.dp),

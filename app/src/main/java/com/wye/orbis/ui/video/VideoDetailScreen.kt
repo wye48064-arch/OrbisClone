@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import com.wye.orbis.ui.components.OrbisDialog
+import androidx.compose.ui.draw.blur
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -962,7 +963,8 @@ fun VideoDetailScreen(
     }
 
     PageGlassHost(
-        modifier = Modifier.fillMaxSize().background(PureBlack),
+        modifier = Modifier.fillMaxSize().background(PureBlack)
+            .then(if (state.autoSourceMessage != null) Modifier.blur(9.dp) else Modifier),
         sampledContent = {
             // 整页只有这一个连续氛围背景：顶部主色一路渐变到底部纯黑，不再叠加分段模糊层
             Box(
@@ -1100,44 +1102,11 @@ fun VideoDetailScreen(
     )
 
     state.autoSourceMessage?.let { message ->
-        OrbisDialog(
-            onDismissRequest = vm::dismissAutoSourceMessage,
-            containerColor = SurfaceElevated,
-            titleContentColor = LabelPrimary,
-            textContentColor = LabelSecondary,
-            title = { Text("暂时无法播放", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text(message, fontSize = 14.sp, lineHeight = 20.sp) },
-            confirmButton = {
-                if (state.importedSourcesCount == 0) {
-                    TextButton(onClick = {
-                        vm.dismissAutoSourceMessage()
-                        onOpenSources()
-                    }) {
-                        Text("导入片源", color = SystemBlue, fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    TextButton(onClick = {
-                        vm.dismissAutoSourceMessage()
-                        scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
-                    }) {
-                        Text("查看资源来源", color = SystemBlue, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            },
-            dismissButton = {
-                if (state.importedSourcesCount > 0) {
-                    TextButton(onClick = {
-                        vm.dismissAutoSourceMessage()
-                        onOpenSources()
-                    }) {
-                        Text("导入片源", color = LabelSecondary)
-                    }
-                } else {
-                    TextButton(onClick = vm::dismissAutoSourceMessage) {
-                        Text("取消", color = LabelSecondary)
-                    }
-                }
-            },
+        com.wye.orbis.ui.components.SourceActionDialog(
+            message, state.importedSourcesCount == 0,
+            dismiss = vm::dismissAutoSourceMessage,
+            importSources = onOpenSources,
+            viewSources = { scope.launch { scrollState.animateScrollTo(scrollState.maxValue) } },
         )
     }
 }

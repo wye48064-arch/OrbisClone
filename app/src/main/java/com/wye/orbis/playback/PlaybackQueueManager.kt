@@ -27,6 +27,7 @@ class PlaybackQueueManager(
     private val scope: CoroutineScope,
     private val resolveUrl: suspend (MusicTrack) -> Result<String>,
     private val libraryStore: MusicLibraryStore,
+    private val restartPrevious: () -> Boolean = { true },
 ) {
     private val songs = MutableStateFlow(emptyList<MusicTrack>())
     private val cursor = MutableStateFlow(-1)
@@ -160,7 +161,7 @@ class PlaybackQueueManager(
 
     fun playPrevious() {
         if (songs.value.isEmpty()) return
-        if (player.currentPosition > 3000) return seekTo(0L)
+        if (restartPrevious() && player.currentPosition > 3000) return seekTo(0L)
         val prior = previousIds.removeLastOrNull()
         val index = songs.value.indexOfFirst { it.id == prior }
         load(if (index >= 0) index else Math.floorMod(cursor.value - 1, songs.value.size))

@@ -2,7 +2,7 @@ package com.wye.orbis.data.audio
 
 /**
  * 音库数据模型：歌曲 / 专辑 / 歌单 / 榜单 / 音源配置 / 歌词。
- * 音源配置完全由用户导入，不内置任何具体音源地址或凭据。
+ * 内置插件与用户导入的音源共用展示模型。
  */
 data class MusicTrack(
     val id: String,
@@ -26,8 +26,9 @@ data class MusicPlaylist(
     val isPlaceholder: Boolean = false,
     val rating: Float = 0f,
     val description: String = "",
+    val totalTracks: Int = 0,
 ) {
-    val trackCount: Int get() = tracks.size
+    val trackCount: Int get() = maxOf(totalTracks, tracks.size)
 }
 
 data class MusicChartEntry(
@@ -60,7 +61,7 @@ data class MusicHome(
 
 /**
  * 音源接口定义：名称 / 搜索 / 歌单 / 播放地址 / 歌词。
- * 导入的 JSON 示例（字段值由用户自行填写，项目不内置任何音源）：
+ * 导入的 JSON 示例（字段值由用户自行填写，自定义源）：
  * {
  *   "name": "我的音源", "version": "1.0.0", "baseUrl": "https://example.com",
  *   "endpoints": {

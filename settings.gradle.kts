@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Orbis"
-include(":app")
+include(":app", ":source-netease")

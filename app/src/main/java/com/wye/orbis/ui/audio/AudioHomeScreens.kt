@@ -1,5 +1,8 @@
 package com.wye.orbis.ui.audio
 
+import com.wye.netease.NetEase
+import com.wye.orbis.data.audio.asPlaylist
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,10 +25,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Brush
-import com.wye.orbis.ui.components.scrollEdge
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,8 +63,6 @@ import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicTrack
 
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
-import com.wye.orbis.ui.components.liquid.orbisBarScroll
-import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.Separator
@@ -70,36 +72,17 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.launch
 
 @Composable
-private fun AudioScrollColumn(
-    barLink: OrbisBarScrollLink,
-    content: @Composable () -> Unit,
-) {
-    val scrollState = rememberOrbisPageScrollState(barLink)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 空态内容不足一屏时也保留 120dp 可滚动余量，向上滑仍可触发底栏收缩。
-        val contentMinHeight = (maxHeight - 164.dp).coerceAtLeast(0.dp) + 120.dp
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .orbisBarScroll(barLink, scrollState),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = contentMinHeight),
-            ) {
-                content()
-            }
-            // 给迷你播放条 + 玻璃底栏留出空间
-            Spacer(Modifier.height(164.dp))
-        }
-    }
+private fun MusicHeading(title: String) {
+    Text(title, Modifier.fillMaxWidth().padding(start = 20.dp, bottom = 10.dp),
+        color = LabelPrimary, fontSize = 32.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
 fun RecommendedPage(
     addLocal: () -> Unit,
     barLink: OrbisBarScrollLink,
+    list: LazyListState,
+    inset: Dp,
     vm: AudioViewModel,
     onOpenSources: () -> Unit,
     onOpenCollection: (String, String) -> Unit,
@@ -108,94 +91,101 @@ fun RecommendedPage(
     val home by vm.home.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val loading by vm.homeLoading.collectAsStateWithLifecycle()
-    val enabledCount = sources.count { it.enabled }
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val enabledCount = sources.count { it.enabled && (selected.isEmpty() || it.id == selected) }
 
-    AudioScrollColumn(barLink) {
-        Spacer(Modifier.height(4.dp))
-        if (home.usingPlaceholder) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 80.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+        contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
+        item("heading") { MusicHeading("首页") }
+        item("feed") {
+            val minHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - inset - 120.dp).coerceAtLeast(0.dp)
+            Column(Modifier.fillMaxWidth().heightIn(min = minHeight)) {
+                if (home.usingPlaceholder) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 80.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (loading) {
+                            CircularProgressIndicator(color = SystemBlue)
+                        } else {
+                            SfIcon("music.note", null, tint = SystemBlue, size = 48.dp)
+                            Text(if (enabledCount == 0) "添加你的音乐" else "暂无推荐",
+                                Modifier.padding(top = 18.dp), color = LabelPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                            Text(if (enabledCount == 0) "从设备选择歌曲，或添加已授权的音源" else "当前音源暂未返回歌单",
+                                Modifier.padding(vertical = 12.dp), color = LabelSecondary, fontSize = 14.sp)
+                            io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = addLocal) {
+                                Text("添加本地音乐", color = LabelPrimary, fontSize = 16.sp)
+                            }
+                            if (enabledCount > 0) TextButton(vm::refreshHome) { Text("重新加载") }
+                            Text("管理音源", Modifier.clickable(onClick = onOpenSources).padding(14.dp), color = SystemBlue, fontSize = 15.sp)
+                        }
+                    }
+                    return@Column
+                }
                 if (loading) {
-                    CircularProgressIndicator(color = SystemBlue)
-                } else {
-                    SfIcon("music.note", null, tint = SystemBlue, size = 48.dp)
-                    Text(if (enabledCount == 0) "添加你的音乐" else "暂无推荐",
-                        Modifier.padding(top = 18.dp), color = LabelPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    Text(if (enabledCount == 0) "从设备选择歌曲，或添加已授权的音源" else "当前音源暂未返回歌单",
-                        Modifier.padding(vertical = 12.dp), color = LabelSecondary, fontSize = 14.sp)
-                    io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = addLocal) {
-                        Text("添加本地音乐", color = LabelPrimary, fontSize = 16.sp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(13.dp), color = LabelSecondary, strokeWidth = 1.6.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在刷新音源内容…", color = LabelSecondary, fontSize = 12.sp)
                     }
-                    Text("管理音源", Modifier.clickable(onClick = onOpenSources).padding(14.dp), color = SystemBlue, fontSize = 15.sp)
                 }
-            }
-            return@AudioScrollColumn
-        }
-        if (loading) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(Modifier.size(13.dp), color = LabelSecondary, strokeWidth = 1.6.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("正在刷新音源内容…", color = LabelSecondary, fontSize = 12.sp)
-            }
-        }
 
-        val featured = home.playlists.take(7)
-        if (featured.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-            val width = minOf(370.dp, maxWidth - if (featured.size > 1) 60.dp else 40.dp)
-            val row = rememberLazyListState()
-            LazyRow(state = row, contentPadding = PaddingValues(horizontal = 20.dp),
-                flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(row),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                itemsIndexed(featured, key = { _, item -> item.id }) { _, album ->
-                    FeaturedAlbum(album, Modifier.width(width).aspectRatio(1.22f)) {
-                        onOpenCollection("playlist", album.id)
-                    }
-                }
-            }
-        }
-        val daily = home.dailyTracks
-        if (daily.isNotEmpty()) {
-            Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "精选歌曲") }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val width = minOf(420.dp, maxWidth - if (daily.size > 3) 32.dp else 0.dp)
-                LazyRow {
-                    itemsIndexed(daily.chunked(3)) { page, tracks ->
-                        Column(Modifier.width(width)) {
-                            tracks.forEachIndexed { i, track ->
-                                AudioTrackRow(track, onClick = { onPlay(daily, page * 3 + i) })
+                val featured = home.playlists.take(if (home.playlists.size > 5) 4 else 1)
+                if (featured.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    val width = minOf(370.dp, maxWidth - if (featured.size > 1) 60.dp else 40.dp)
+                    val row = rememberLazyListState()
+                    LazyRow(state = row, contentPadding = PaddingValues(horizontal = 20.dp),
+                        flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(row),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(featured, key = { _, item -> item.id }) { _, album ->
+                            FeaturedAlbum(album, Modifier.width(width).aspectRatio(1.22f)) {
+                                onOpenCollection("playlist", album.id)
                             }
                         }
                     }
                 }
-            }
-        }
-        if (home.playlists.size > 1) {
-            Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "专辑与歌单") }
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                itemsIndexed(home.playlists, key = { _, item -> item.id }) { _, album ->
-                    AudioPlaylistCard(album, { onOpenCollection("playlist", album.id) }, Modifier.width(164.dp))
+                val daily = home.dailyTracks
+                if (daily.isNotEmpty()) {
+                    Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "精选歌曲") }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val width = minOf(420.dp, maxWidth - if (daily.size > 3) 32.dp else 0.dp)
+                        LazyRow {
+                            itemsIndexed(daily.chunked(3)) { page, tracks ->
+                                Column(Modifier.width(width)) {
+                                    tracks.forEachIndexed { i, track ->
+                                        AudioTrackRow(track, onClick = { onPlay(daily, page * 3 + i) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (home.playlists.size > 1) {
+                    Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "专辑与歌单") }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(home.playlists.drop(featured.size), key = { _, item -> item.id }) { _, album ->
+                            AudioPlaylistCard(album, { onOpenCollection("playlist", album.id) }, Modifier.width(164.dp))
+                        }
+                    }
+                }
+                val fresh = home.newTracks
+                if (fresh.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) {
+                    AudioSectionHeader(title = "更多歌曲")
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(fresh, key = { _, item -> "new-${item.id}" }) { index, track ->
+                        CompactTrackCard(
+                            track = track,
+                            onClick = { onPlay(fresh, index) },
+                        )
+                    }
                 }
             }
         }
-        val fresh = home.newTracks
-        if (fresh.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) {
-            AudioSectionHeader(title = "更多歌曲")
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            itemsIndexed(fresh, key = { _, item -> "new-${item.id}" }) { index, track ->
-                CompactTrackCard(
-                    track = track,
-                    onClick = { onPlay(fresh, index) },
-                )
-            }
-        }
-
     }
 }
 
@@ -253,17 +243,18 @@ private fun CompactTrackCard(
 fun ExplorePage(
     onOpenCollection: (String, String) -> Unit,
     barLink: OrbisBarScrollLink,
+    list: LazyListState,
+    inset: Dp,
     vm: AudioViewModel,
     onPlay: (List<MusicTrack>, Int) -> Unit,
 ) {
     val state by vm.explore.collectAsStateWithLifecycle()
     val home by vm.home.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
-    val list = rememberLazyListState()
     androidx.compose.runtime.LaunchedEffect(state.query) { if (state.query.isNotBlank()) list.scrollToItem(0) }
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).scrollEdge {
-        if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
-    }, state = list, contentPadding = PaddingValues(bottom = 164.dp)) {
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+        contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
+        item("heading") { MusicHeading("发现") }
         item(key = "search") {
             Row(
                 modifier = Modifier
@@ -359,6 +350,8 @@ fun ExplorePage(
 @Composable
 fun LibraryPage(
     barLink: OrbisBarScrollLink,
+    list: LazyListState,
+    inset: Dp,
     vm: AudioViewModel,
     onOpenSources: () -> Unit,
     onOpenCollection: (String, String) -> Unit,
@@ -368,30 +361,40 @@ fun LibraryPage(
     val context = LocalContext.current
     val app = context.applicationContext as OrbisApplication
     val sources by vm.sources.collectAsStateWithLifecycle()
-    val playlists by vm.libraryPlaylists.collectAsStateWithLifecycle()
+    val saved by vm.libraryPlaylists.collectAsStateWithLifecycle()
+    val cloud = rememberCloudAccount()
+    val id by vm.selected.collectAsStateWithLifecycle()
+    val personal by vm.personal.collectAsStateWithLifecycle()
+    val useCloud = (id.isEmpty() || id == NetEase.ID) && sources.any { it.id == NetEase.ID && it.enabled }
+    val playlists = remember(saved, personal, useCloud) {
+        if (useCloud) personal?.playlists.orEmpty().map { it.asPlaylist() } + saved else saved
+    }
     val recents by app.container.musicLibraryStore.recentTracks.collectAsStateWithLifecycle(initialValue = emptyList())
     val liked by app.container.musicLibraryStore.likedTracks.collectAsStateWithLifecycle(emptyList())
     val local by app.container.musicLibraryStore.localTracks.collectAsStateWithLifecycle(emptyList())
     val login by vm.account.signedIn.collectAsStateWithLifecycle()
     val profile by vm.account.displayName.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
-    val list = rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val tracks = when (tab) { 1 -> liked; 2 -> recents; 3 -> local; else -> emptyList() }
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).scrollEdge {
-        if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
-    }, state = list, contentPadding = PaddingValues(bottom = 164.dp)) {
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+        contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
+        item("heading") { MusicHeading("媒体库") }
         item(key = "account") {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSources).padding(horizontal = 20.dp, vertical = 12.dp),
+            Row(Modifier.fillMaxWidth().clickable {
+                if (useCloud) cloud(CloudAction.Sync) else onOpenSources()
+            }.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(50.dp).background(SystemBlue.copy(.15f), CircleShape), contentAlignment = Alignment.Center) {
                     SfIcon("person", null, tint = SystemBlue, size = 24.dp)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                    Text(profile ?: sources.find { it.id == login }?.name ?: "音源与账号",
+                    Text(if (useCloud) personal?.name ?: "网易云音乐" else profile ?: sources.find { it.id == login }?.name ?: "音源与账号",
                         color = LabelPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
-                    Text(if (login != null) "已登录 · 管理授权" else if (sources.isEmpty()) "添加音源" else "登录或管理音源",
+                    Text(if (useCloud) {
+                        if (personal == null) "登录并同步歌单" else "已同步 ${personal?.playlists?.size} 个歌单 · 点按刷新"
+                    } else if (login != null) "已登录 · 管理授权" else if (sources.isEmpty()) "添加音源" else "登录或管理音源",
                         color = LabelSecondary, fontSize = 13.sp)
                 }
                 SfIcon("chevron.right", null, tint = LabelSecondary, size = 13.dp)

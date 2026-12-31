@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -168,9 +170,15 @@ fun OrbisApp() {
     LaunchedEffect(currentRoute, selectedTab) { barLink.expand() }
 
     val miniPlayback = app.container.currentMusicPlayback()
-    val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null
+    val readingOrWatching = when {
+        currentTab != null -> currentTab == OrbisTab.Books || currentTab == OrbisTab.Video
+        else -> currentRoute?.startsWith("reader/") == true || currentRoute?.startsWith("video/") == true
+    }
+    val allowMini = currentRoute != Routes.AUDIO_PLAYER && currentRoute != Routes.VIDEO_PLAYER &&
+        !(appearance.hideMiniInLibraries && readingOrWatching)
+    val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null && allowMini
     val compact = animateFloatAsState(
-        targetValue = if (showBottomBar && appearance.compactBar && barLink.compact) 1f else 0f,
+        targetValue = if (showBottomBar && hasTrack && appearance.compactBar && barLink.compact) 1f else 0f,
         animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
     )
     val hint = animateFloatAsState(if (showBottomBar && !hasTrack && appearance.compactBar && barLink.compact) 1f else 0f, label = "navigationHint")
@@ -238,16 +246,16 @@ fun OrbisApp() {
                                                 scaleY = scaleX
                                             }
                                         }
-                                        .then(
-                                            if (active) Modifier else Modifier.pointerInput(Unit) {
-                                                awaitPointerEventScope {
-                                                    while (true) {
-                                                        val event = awaitPointerEvent()
-                                                        event.changes.forEach { it.consume() }
-                                                    }
+                                        // A retained tab must never receive a hit through gaps in the foreground.
+                                        .then(if (active) Modifier else Modifier.clearAndSetSemantics { })
+                                        .pointerInput(active) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    if (!active) event.changes.forEach { it.consume() }
                                                 }
-                                            },
-                                        ),
+                                            }
+                                        },
                                 ) {
                                     CompositionLocalProvider(
                                         LocalLifecycleOwner provides lifecycleOwner,
@@ -280,7 +288,7 @@ fun OrbisApp() {
                                             OrbisTab.Video -> OrbisPalette(true) { VideoScreen(
                                                 barLink = barLink,
                                                 onOpenDetail = { brief ->
-                                                    navController.navigate(Routes.videoDetail(brief))
+                                                    if (active) navController.navigate(Routes.videoDetail(brief))
                                                 },
                                                 onOpenCategory = { category ->
                                                     navController.navigate(Routes.videoCategory(category))
@@ -558,7 +566,7 @@ fun OrbisApp() {
     if (miniPlayback != null && currentRoute != Routes.VIDEO_PLAYER) {
         AudioMiniPlayerOverlay(
             playback = miniPlayback,
-            visible = currentRoute != Routes.AUDIO_PLAYER,
+            visible = allowMini,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

@@ -1,6 +1,7 @@
 package com.wye.orbis.data.audio
 
 import okhttp3.OkHttpClient
+import com.wye.netease.NetEase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -79,6 +80,9 @@ class MusicRepository(
         if (id.startsWith("local:")) return localAlbums(library.localTracks.first()).find { it.id == id }
         val sourceId = id.substringBefore(':', missingDelimiterValue = "")
         val cfg = configFor(sourceId) ?: return null
+        if (sourceId == NetEase.ID) return withContext(Dispatchers.IO) {
+            runCatching { NetEase.detail(id.substringAfter(':').toLong()).asPlaylist() }.getOrNull()
+        }
         return withContext(Dispatchers.IO) { apiFor(cfg).playlists().getOrNull()?.firstOrNull { it.id == id } }
     }
 

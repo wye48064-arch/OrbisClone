@@ -3,9 +3,9 @@ package com.wye.orbis.ui.components
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Modifier
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
@@ -19,10 +19,14 @@ val LocalPageOverlay = compositionLocalOf<@Composable BoxScope.() -> Unit> { {} 
  * 切 Tab 时底栏只在根层组合一次，不会跟着页面重建/重新录制。
  */
 class OrbisPageBackdropRegistry {
-    private val backdrops = HashMap<Any, Backdrop>()
+    private val backdrops = mutableStateMapOf<Any, Backdrop>()
 
     fun register(key: Any, backdrop: Backdrop) {
         backdrops[key] = backdrop
+    }
+
+    fun unregister(key: Any, backdrop: Backdrop) {
+        if (backdrops[key] === backdrop) backdrops.remove(key)
     }
 
     fun get(key: Any): Backdrop? = backdrops[key]
@@ -71,7 +75,9 @@ fun OrbisGlassPage(background: androidx.compose.ui.graphics.Color = PureBlack, c
 private fun registerPageBackdrop(backdrop: Backdrop) {
     val registry = LocalOrbisBackdropRegistry.current ?: return
     val key = LocalOrbisBackdropKey.current ?: return
-    // 在组件组合阶段登记（只写普通 HashMap，不触发状态写入），保证同帧稍后组合的根层底栏
-    // 立即拿到新 Tab 的 backdrop，不会闪一帧旧背景或空白玻璃。
-    remember(backdrop, registry, key) { registry.register(key, backdrop) }
+    // Navigation can recreate the page with the same key and a new graphics layer.
+    DisposableEffect(backdrop, registry, key) {
+        registry.register(key, backdrop)
+        onDispose { registry.unregister(key, backdrop) }
+    }
 }

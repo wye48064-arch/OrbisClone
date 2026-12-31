@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wye.orbis.OrbisApplication
+import com.wye.netease.NetEase
 import com.wye.orbis.data.audio.MusicHome
 import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicSourceConfig
@@ -39,6 +40,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val account = repository.account
+    val personal = container.musicSourceStore.personal.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val selected = container.musicSourceStore.selected.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     fun select(id: String) { viewModelScope.launch { container.musicSourceStore.select(id) } }
 
@@ -82,8 +84,18 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrElse { emptyHome.copy(message = "无法加载音源") }
             ensureActive()
             _home.value = loaded
-            _libraryPlaylists.value = loaded.playlists
+            _libraryPlaylists.value = loaded.playlists.filterNot { it.id.startsWith(NetEase.ID + ":") }
             _homeLoading.value = false
+            // Show covers immediately. Enrich recommendations without delaying the first frame.
+            val first = loaded.playlists.firstOrNull { it.id.startsWith(NetEase.ID + ":") }
+            if (first != null) {
+                val picks = repository.loadCollection("playlist", first.id)?.tracks.orEmpty().take(16)
+                ensureActive()
+                if (picks.isNotEmpty()) {
+                    val songs = (loaded.dailyTracks + picks + loaded.newTracks).distinctBy { it.id }
+                    _home.value = loaded.copy(dailyTracks = songs.take(6), newTracks = songs.drop(6).take(10))
+                }
+            }
         }
     }
 

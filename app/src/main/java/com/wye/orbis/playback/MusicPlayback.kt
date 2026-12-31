@@ -44,6 +44,7 @@ class MusicPlayback(
         scope = scope,
         resolveUrl = { track -> repository.resolvePlayUrl(track) },
         libraryStore = libraryStore,
+        restartPrevious = { context.getSharedPreferences("appearance", 0).getBoolean("restartPrevious", true) },
     )
 
     private var sleepTimer: Job? = null

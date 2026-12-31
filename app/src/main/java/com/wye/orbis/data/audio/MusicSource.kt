@@ -1,6 +1,11 @@
 package com.wye.orbis.data.audio
 
 import android.content.Context
+import com.wye.netease.NetEase
+import com.wye.netease.NetEaseActivity
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -11,6 +16,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -24,7 +30,6 @@ import java.util.UUID
  * 音源描述文件解析与校验：
  * 导入内容必须是 JSON 对象，包含 name / version / baseUrl / endpoints。
  * endpoints 需要声明 search(搜索) / playlists(歌单) / playUrl(播放地址) / lyrics(歌词) 四个接口。
- * 不在代码中内置任何音源地址，也不读取或保存任何 cookie。
  */
 object MusicSourceParser {
     fun parse(json: String): Result<MusicSourceConfig> = runCatching {
@@ -89,9 +94,22 @@ object MusicSourceParser {
     }
 }
 
+internal fun installedSources(saved: List<MusicSourceConfig>, removed: Boolean): List<MusicSourceConfig> {
+    val imported = saved.filterNot { it.id == NetEase.ID }
+    if (removed) return imported
+    val builtin = MusicSourceConfig(NetEase.ID, "网易云音乐", "1.0", NetEase.SITE, SourceEndpoints(),
+        enabled = saved.find { it.id == NetEase.ID }?.enabled ?: true)
+    return listOf(builtin) + imported
+}
+
+internal fun NetEase.Track.asTrack() = MusicTrack("${NetEase.ID}:$id", title, artist, album, image,
+    duration, NetEase.ID, quality = "标准")
+internal fun NetEase.Playlist.asPlaylist() = MusicPlaylist("${NetEase.ID}:$id", title, "$count 首",
+    image, tracks.map { it.asTrack() }, totalTracks = count)
+
 private val Context.musicSourceDataStore by preferencesDataStore(name = "orbis_music_sources")
 
-/** 已导入音源持久化（DataStore JSON），不做任何内置音源初始化 */
+/** 保存导入源和用户对预装插件的选择。显式移除后只有手动安装才恢复。 */
 class MusicSourceStore(private val context: Context) {
     private val gson = Gson()
     private val dataStore = context.applicationContext.musicSourceDataStore
@@ -102,9 +120,27 @@ class MusicSourceStore(private val context: Context) {
     val selected = dataStore.data.map { it[choice] ?: "" }
     suspend fun select(id: String) { dataStore.edit { it[choice] = id } }
 
-    val sources: Flow<List<MusicSourceConfig>> = dataStore.data.map { prefs ->
-        val raw = prefs[key] ?: return@map emptyList()
-        runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull().orEmpty()
+    private val removed = booleanPreferencesKey("netease_removed")
+    private val revision = stringPreferencesKey("library_revision")
+    private fun installed(prefs: Preferences): List<MusicSourceConfig> {
+        val saved = prefs[key]?.let { raw ->
+            runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull()
+        }.orEmpty()
+        return installedSources(saved, prefs[removed] == true)
+    }
+
+    val sources: Flow<List<MusicSourceConfig>> = dataStore.data.map(::installed).distinctUntilChanged()
+    val personal = dataStore.data.map { prefs ->
+        if (installed(prefs).none { it.id == NetEase.ID && it.enabled }) null else prefs[revision] ?: ""
+    }.distinctUntilChanged().map { if (it == null) null else NetEaseActivity.read(context) }
+        .flowOn(kotlinx.coroutines.Dispatchers.IO)
+
+    suspend fun refreshPersonal() { dataStore.edit { it[revision] = UUID.randomUUID().toString() } }
+    suspend fun installNetEase() {
+        dataStore.edit { prefs ->
+            prefs.remove(removed)
+            prefs[choice] = NetEase.ID
+        }
     }
 
     suspend fun snapshot(): List<MusicSourceConfig> = sources.first()
@@ -113,9 +149,7 @@ class MusicSourceStore(private val context: Context) {
     suspend fun upsert(config: MusicSourceConfig): Boolean {
         var replaced = false
         dataStore.edit { prefs ->
-            val current = prefs[key]?.let { raw ->
-                runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull()
-            }.orEmpty()
+            val current = installed(prefs)
             val exists = current.any { it.id == config.id }
             replaced = exists
             val updated = (current.filterNot { it.id == config.id } + config)
@@ -127,9 +161,7 @@ class MusicSourceStore(private val context: Context) {
     suspend fun setEnabled(id: String, enabled: Boolean) {
         dataStore.edit { prefs ->
             if (!enabled && prefs[choice] == id) prefs.remove(choice)
-            val current = prefs[key]?.let { raw ->
-                runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull()
-            }.orEmpty()
+            val current = installed(prefs)
             val updated = current.map { if (it.id == id) it.copy(enabled = enabled) else it }
             prefs[key] = gson.toJson(updated)
         }
@@ -138,9 +170,8 @@ class MusicSourceStore(private val context: Context) {
     suspend fun delete(id: String) {
         dataStore.edit { prefs ->
             if (prefs[choice] == id) prefs.remove(choice)
-            val current = prefs[key]?.let { raw ->
-                runCatching { gson.fromJson<List<MusicSourceConfig>>(raw, listType) }.getOrNull()
-            }.orEmpty()
+            if (id == NetEase.ID) prefs[removed] = true
+            val current = installed(prefs)
             prefs[key] = gson.toJson(current.filterNot { it.id == id })
         }
     }
@@ -195,6 +226,7 @@ class MusicSourceApi(
     }
 
     fun search(keyword: String): Result<List<MusicTrack>> = runCatching {
+        if (config.id == NetEase.ID) return@runCatching NetEase.search(keyword).map { it.asTrack() }
         var url = fill(config.endpoints.search, mapOf("query" to keyword, "keyword" to keyword, "q" to keyword))
         val hasPlaceholder = listOf("{query}", "{keyword}", "{q}").any { config.endpoints.search.contains(it) }
         if (!hasPlaceholder) url = appendQuery(url, "q", keyword)
@@ -205,6 +237,7 @@ class MusicSourceApi(
     }
 
     fun playlists(): Result<List<MusicPlaylist>> = runCatching {
+        if (config.id == NetEase.ID) return@runCatching NetEase.recommendations().map { it.asPlaylist() }
         val url = absolute(fill(config.endpoints.playlists, emptyMap()))
         val text = get(url)
         val root = JsonParser.parseString(text)
@@ -229,6 +262,7 @@ class MusicSourceApi(
     }
 
     fun playUrl(track: MusicTrack, quality: String = track.quality): Result<String> = runCatching {
+        if (config.id == NetEase.ID) return@runCatching NetEase.playback(track.id.substringAfter(':').toLong())
         var url = fill(
             config.endpoints.playUrl,
             mapOf("id" to track.id.removePrefix("${config.id}:"), "quality" to quality, "q" to quality),
@@ -254,6 +288,7 @@ class MusicSourceApi(
     }
 
     fun lyrics(track: MusicTrack): Result<String> = runCatching {
+        if (config.id == NetEase.ID) return@runCatching NetEase.lyrics(track.id.substringAfter(':').toLong())
         var url = fill(config.endpoints.lyrics, mapOf("id" to track.id.removePrefix("${config.id}:"), "duration" to (track.durationMs / 1000).toString()))
         if (!config.endpoints.lyrics.contains("{id}")) url = appendQuery(url, "id", track.id.removePrefix("${config.id}:"))
         val text = get(absolute(url)).trim()
