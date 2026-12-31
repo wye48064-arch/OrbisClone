@@ -51,6 +51,7 @@ import com.wye.orbis.data.audio.MusicSourceConfig
 import com.wye.orbis.data.audio.MusicSourceParser
 import com.wye.orbis.data.audio.MusicSourceStore
 import com.wye.orbis.ui.components.OrbisGlassPage
+import com.wye.orbis.ui.components.OrbisIconButton
 import com.wye.orbis.ui.components.OrbisTopBar
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
@@ -59,6 +60,7 @@ import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import com.wye.orbis.ui.theme.SystemRed
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -156,11 +158,8 @@ fun AudioSourcesScreen(
                         contentDescription = "导入音源",
                         onClick = { showMethodDialog = true },
                     )
-                    AudioGlassIconButton(
-                        systemName = "gearshape",
-                        contentDescription = "设置",
-                        onClick = onOpenSettings,
-                    )
+                    Spacer(Modifier.width(8.dp))
+                    OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
                 },
             )
 

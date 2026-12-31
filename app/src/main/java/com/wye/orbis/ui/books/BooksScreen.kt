@@ -26,6 +26,8 @@ import coil.compose.AsyncImage
 import com.wye.orbis.data.books.*
 import com.wye.orbis.ui.components.*
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
+import com.wye.orbis.ui.components.liquid.orbisBarScroll
+import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.*
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
@@ -80,6 +82,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
     val recent = books.firstOrNull { lastRead(it) > 0 && progress(it) < 1f }
     val columns = if (grid && !history) 2 else 1
     val state = rememberLazyGridState()
+    val emptyScrollState = rememberOrbisPageScrollState(barLink)
     LaunchedEffect(group, history, favorites, grid) { state.scrollToItem(0) }
     OrbisGlassPage {
         Column(
@@ -90,13 +93,13 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
             OrbisLargeTitleBar(
                 title = "书库",
             ) {
-                GlasmioIconButton(onClick = ::importBook) {
+                GlasmioIconButton(onClick = ::importBook, size = 44.dp) {
                     SfIcon("plus", "导入电子书", size = 19.dp, tint = LabelPrimary)
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Box {
-                    GlasmioIconButton(onClick = { more = true }) {
-                        SfIcon("ellipsis", "书架选项", size = 20.dp, tint = LabelPrimary)
+                    GlasmioIconButton(onClick = { more = true }, size = 44.dp) {
+                        SfIcon("ellipsis", "书架选项", size = 19.dp, tint = LabelPrimary)
                     }
                     GlassPopupMenu(more, { more = false }, listOf(
                         GlassMenuEntry(if (grid) "列表显示" else "网格显示") {
@@ -108,7 +111,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                         GlassMenuEntry("在线书源 · 暂未开放", enabled = false) {},
                     ))
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
             if (busy) LinearProgressIndicator(
@@ -125,17 +128,30 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                 )
             }
             if (books.isEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().weight(1f).padding(bottom = 100.dp).verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    SfIcon("book", null, size = 52.dp, tint = SystemBlue)
-                    Spacer(Modifier.height(18.dp))
-                    Text("从一本书开始", color = LabelPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    Text("支持 TXT 和 EPUB", Modifier.padding(vertical = 10.dp), color = LabelSecondary, fontSize = 15.sp)
-                    io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = ::importBook) {
-                        Text("导入电子书", color = SystemBlue, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    val minHeight = maxHeight + 120.dp
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .orbisBarScroll(barLink, emptyScrollState)
+                            .padding(bottom = 100.dp),
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = minHeight)
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            SfIcon("book", null, size = 52.dp, tint = SystemBlue)
+                            Spacer(Modifier.height(18.dp))
+                            Text("从一本书开始", color = LabelPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                            Text("支持 TXT 和 EPUB", Modifier.padding(vertical = 10.dp), color = LabelSecondary, fontSize = 15.sp)
+                            io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = ::importBook) {
+                                Text("导入电子书", color = SystemBlue, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             } else {

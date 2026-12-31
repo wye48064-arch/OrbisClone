@@ -64,7 +64,7 @@ import kotlin.math.min
 /* ------------------------------ 玻璃按钮 / 按压反馈 / 入场动效 ------------------------------ */
 
 /** 影库内使用的液态玻璃圆钮：GlasmioIconButton + Sf Symbol 字符串图标（单色）。
- * 视觉玻璃直径默认 40dp、图标 17dp；外层 44dp 触摸区，避免小圆钮难点按。 */
+ * 统一 44dp 视觉玻璃直径与触摸区、19dp 图标，和四 Tab 顶栏按钮保持一致。 */
 @Composable
 fun VideoGlassIconButton(
     systemName: String,
@@ -72,33 +72,22 @@ fun VideoGlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = Color.White,
-    visualSize: Dp = 40.dp,
-    iconSize: Dp = 17.dp,
+    visualSize: Dp = 44.dp,
+    iconSize: Dp = 19.dp,
     touchSize: Dp = 44.dp,
 ) {
-    val touchInteraction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .size(touchSize.coerceAtLeast(visualSize))
-            .clickable(
-                interactionSource = touchInteraction,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+    val size = touchSize.coerceAtLeast(visualSize)
+    GlasmioIconButton(
+        onClick = onClick,
+        modifier = modifier.size(size),
+        size = size,
     ) {
-        GlasmioIconButton(
-            onClick = onClick,
-            modifier = Modifier.size(visualSize),
-            size = visualSize,
-        ) {
-            SfIcon(
-                systemName = systemName,
-                contentDescription = contentDescription,
-                tint = tint,
-                size = iconSize,
-            )
-        }
+        SfIcon(
+            systemName = systemName,
+            contentDescription = contentDescription,
+            tint = tint,
+            size = iconSize,
+        )
     }
 }
 

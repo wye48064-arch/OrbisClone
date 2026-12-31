@@ -133,8 +133,11 @@ import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.components.PageGlassHost
+import com.wye.orbis.ui.components.OrbisIconButton
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import kotlinx.coroutines.Dispatchers
@@ -513,7 +516,7 @@ fun VideoScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                    .padding(start = 18.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SourceSwitcherCapsule(
@@ -533,19 +536,12 @@ fun VideoScreen(
                     onOpenSources = onOpenSources,
                 )
                 Spacer(Modifier.weight(1f))
-                // 右上角设置齿轮（液态玻璃，与换源胶囊同款）
-                VideoGlassIconButton(
-                    systemName = "gearshape",
-                    contentDescription = "设置",
-                    onClick = onOpenSettings,
-                )
+                // 功能钮统一排在齿轮左边，设置齿轮永远是最右一个
+                GlasmioIconButton(onClick = onOpenFavorites, size = 44.dp) {
+                    SfIcon("heart", contentDescription = "我的收藏", tint = Color.White, size = 19.dp)
+                }
                 Spacer(Modifier.width(8.dp))
-                // 右上角收藏爱心圆钮
-                VideoGlassIconButton(
-                    systemName = "heart",
-                    contentDescription = "我的收藏",
-                    onClick = onOpenFavorites,
-                )
+                OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
         },
     )

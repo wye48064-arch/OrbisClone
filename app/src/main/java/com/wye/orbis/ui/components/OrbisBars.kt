@@ -36,11 +36,12 @@ fun OrbisIconButton(
     GlasmioIconButton(
         onClick = onClick,
         modifier = modifier,
+        size = 44.dp,
     ) {
         SfIcon(
             symbol = symbol,
             contentDescription = contentDescription,
-            size = 20.dp,
+            size = 19.dp,
             mirrored = symbol.autoMirrored,
         )
     }
@@ -116,7 +117,7 @@ fun OrbisTopBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(60.dp),
         ) {
             if (onBack != null) {
                 OrbisIconButton(

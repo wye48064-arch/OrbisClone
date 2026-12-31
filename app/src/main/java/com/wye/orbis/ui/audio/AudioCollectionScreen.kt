@@ -46,7 +46,9 @@ import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SystemBlue
 import com.wye.orbis.ui.components.PageGlassHost
+import com.wye.orbis.ui.components.OrbisIconButton
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.launch
 
 /**
@@ -194,16 +196,16 @@ fun AudioCollectionScreen(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(start = 12.dp, top = 6.dp),
+                .padding(start = 12.dp, top = 8.dp),
         )
-        AudioGlassIconButton(
-            systemName = "gearshape",
-            contentDescription = "设置",
-            onClick = onOpenSettings,
+        OrbisIconButton(
+            SfSymbol.Settings,
+            "设置",
+            onOpenSettings,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(end = 12.dp, top = 6.dp),
+                .padding(end = 12.dp, top = 8.dp),
         )
         }
     )

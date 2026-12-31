@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.ui.components.OrbisGlassPage
+import com.wye.orbis.ui.components.OrbisIconButton
 import com.wye.orbis.ui.components.OrbisTopBar
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
@@ -42,6 +43,7 @@ import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.launch
 
 /** 音乐库二级列表页：最近播放 / 下载（暂未开放，不伪造记录）/ 收藏 */
@@ -89,12 +91,9 @@ fun AudioListScreen(
                         TextButton(onClick = { scope.launch { libraryStore.clearRecent() } }) {
                             Text("清空", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
+                        Spacer(Modifier.width(8.dp))
                     }
-                    AudioGlassIconButton(
-                        systemName = "gearshape",
-                        contentDescription = "设置",
-                        onClick = onOpenSettings,
-                    )
+                    OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
                 },
             )
 

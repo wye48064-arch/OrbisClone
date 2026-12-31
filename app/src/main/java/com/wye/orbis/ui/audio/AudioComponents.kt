@@ -167,7 +167,7 @@ fun AudioGlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = LabelPrimary,
-    iconSize: Dp = 20.dp,
+    iconSize: Dp = 19.dp,
     onLongClick: (() -> Unit)? = null,
     buttonSize: Dp? = null,
 ) {
@@ -175,7 +175,7 @@ fun AudioGlassIconButton(
         onClick = onClick,
         modifier = modifier,
         onLongClick = onLongClick,
-        buttonSize = buttonSize,
+        buttonSize = buttonSize ?: 44.dp,
     ) {
         SfIcon(systemName = systemName, contentDescription = contentDescription, tint = tint, size = iconSize)
     }

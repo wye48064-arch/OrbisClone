@@ -40,7 +40,9 @@ import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.components.PageGlassHost
+import com.wye.orbis.ui.components.OrbisIconButton
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -138,7 +140,7 @@ fun VideoFavoritesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VideoGlassIconButton(
@@ -149,11 +151,7 @@ fun VideoFavoritesScreen(
                 Spacer(Modifier.weight(1f))
                 Text("我的收藏", color = androidx.compose.ui.graphics.Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                VideoGlassIconButton(
-                    systemName = "gearshape",
-                    contentDescription = "设置",
-                    onClick = onOpenSettings,
-                )
+                OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
         },
     )

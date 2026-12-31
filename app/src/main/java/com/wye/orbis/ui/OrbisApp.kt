@@ -17,28 +17,36 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
-import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavDisplay
-import io.github.neoruaa.glasmio.scaffold.navigation.GlasmioNavHeaderMotion
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -81,7 +89,11 @@ import com.wye.orbis.ui.video.VideoSettingsScreen
 import com.wye.orbis.ui.video.VideoSourcesScreen
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.BoxScope
+import com.wye.orbis.ui.components.LocalOrbisBackdropKey
+import com.wye.orbis.ui.components.LocalOrbisBackdropRegistry
 import com.wye.orbis.ui.components.LocalPageOverlay
+import com.wye.orbis.ui.components.OrbisPageBackdropRegistry
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import com.wye.orbis.ui.books.ReaderScreen
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -134,6 +146,12 @@ fun OrbisApp() {
     var selectedTab by rememberSaveable { mutableStateOf(OrbisTab.Home) }
     val currentTab = selectedTab.takeIf { currentRoute == OrbisTab.Home.route }
     val showBottomBar = backStackEntry == null || currentTab != null
+    val visitedTabs = remember { mutableStateListOf<OrbisTab>().apply { add(selectedTab) } }
+    fun selectTab(tab: OrbisTab) {
+        if (tab !in visitedTabs) visitedTabs.add(tab)
+        selectedTab = tab
+    }
+    val backdropRegistry = remember { OrbisPageBackdropRegistry() }
 
     // Retained pages may pause after the next tab resumes. Only the visible route owns the system icons.
     var darkHome by rememberSaveable { mutableStateOf(true) }
@@ -148,87 +166,16 @@ fun OrbisApp() {
     val barLink = rememberOrbisBarScrollLink()
     LaunchedEffect(currentRoute, selectedTab) { barLink.expand() }
 
-    // 底栏和迷你播放器复用页面的采样层。视频播放器不创建玻璃宿主。
-    val overlay: @Composable BoxScope.() -> Unit = {
-        val miniPlayback = app.container.currentMusicPlayback()
-        val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null
-        val compact = animateFloatAsState(
-            targetValue = if (showBottomBar && hasTrack && barLink.compact) 1f else 0f,
-            animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
-        )
-        val hint = animateFloatAsState(if (!hasTrack && barLink.compact) 1f else 0f, label = "navigationHint")
-        if (showBottomBar && currentTab != OrbisTab.Home) {
-            androidx.compose.foundation.layout.Spacer(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (hasTrack) 188.dp else 116.dp)
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
-                        androidx.compose.ui.graphics.Color.Transparent,
-                        androidx.compose.ui.graphics.Color.Black.copy(.70f),
-                        androidx.compose.ui.graphics.Color.Black.copy(.94f)
-                    )))
-            )
-        }
-        // 悬浮液态玻璃底栏，叠在页面之上（页面内容从玻璃底下透出来）
-        AnimatedVisibility(
-            visible = showBottomBar,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) { fullHeight -> fullHeight / 3 } + fadeIn(
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            ),
-            exit = slideOutVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) { fullHeight -> fullHeight / 3 } + fadeOut(
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            ),
-        ) {
-            OrbisLiquidBottomBar(
-                selected = currentTab ?: OrbisTab.Home,
-                onSelect = { tab -> selectedTab = tab },
-                onSearch = {
-                    navController.navigate(Routes.SEARCH) { launchSingleTop = true }
-                },
-                onExpand = { barLink.expand() },
-                compactProgress = compact,
-                hintProgress = hint,
-            )
-        }
+    val miniPlayback = app.container.currentMusicPlayback()
+    val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null
+    val compact = animateFloatAsState(
+        targetValue = if (showBottomBar && barLink.compact) 1f else 0f,
+        animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
+    )
+    val hint = animateFloatAsState(if (showBottomBar && !hasTrack && barLink.compact) 1f else 0f, label = "navigationHint")
 
-        // 音库全局迷你播放条：悬浮在底栏上方（非 Tab 页时贴近底部），播放页内隐藏
-        if (miniPlayback != null && currentRoute != Routes.VIDEO_PLAYER) {
-            AudioMiniPlayerOverlay(
-                playback = miniPlayback,
-                visible = currentRoute != Routes.AUDIO_PLAYER,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .layout { measurable, bounds ->
-                        val p = compact.value.coerceIn(0f, 1f)
-                        val inset = (20.dp.toPx() + p * 66.dp.toPx()).roundToInt()
-                        val width = (bounds.maxWidth - inset * 2).coerceAtLeast(1)
-                        val child = measurable.measure(bounds.copy(minWidth = width, maxWidth = width, minHeight = 0))
-                        val bottom = if (!showBottomBar) 12.dp.roundToPx() else
-                            (80.dp.toPx() - 65.dp.toPx() * ((p - .6f) / .4f).coerceIn(0f, 1f)).roundToInt()
-                        layout(bounds.maxWidth, child.height + bottom) { child.placeRelative(inset, 0) }
-                    },
-                onClick = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
-                onNext = { miniPlayback.queueManager.playNext() },
-            )
-        }
-    }
-    // Preserve the navigation lens and its animation state when the selected backdrop changes.
-    val sharedBar = remember {
-        androidx.compose.runtime.movableContentOf { content: @Composable BoxScope.() -> Unit ->
-            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), content = content)
-        }
-    }
-    CompositionLocalProvider(LocalPageOverlay provides overlay) {
+    Box(Modifier.fillMaxSize().background(PureBlack)) {
+    CompositionLocalProvider(LocalOrbisBackdropRegistry provides backdropRegistry) {
         NavHost(
             navController = navController,
             startDestination = OrbisTab.Home.route,
@@ -256,69 +203,106 @@ fun OrbisApp() {
             },
         ) {
             composable(OrbisTab.Home.route) {
-                val keys = remember { OrbisTab.entries.map { it.route }.toSet() }
-                val motion = remember {
-                    GlasmioNavHeaderMotion(selectedTab.route) { _, _, _ -> GlasmioNavigationOperation.Tab }
-                }
-                GlasmioNavDisplay(
-                    backStack = listOf(selectedTab.route),
-                    motion = motion,
-                    modifier = Modifier.fillMaxSize(),
-                    onBack = { selectedTab = OrbisTab.Home },
-                    swipeBackEnabled = false,
-                    retainedTabKeys = keys,
-                ) { route ->
-                    NavEntry(route, contentKey = route) {
-                        // Retained tabs share a back stack. Only the visible entry draws glass navigation.
-                        val tabOverlay: @Composable BoxScope.() -> Unit = if (route == selectedTab.route) ({ sharedBar(overlay) }) else ({})
-                        CompositionLocalProvider(LocalPageOverlay provides tabOverlay) {
-                        when (OrbisTab.entries.first { it.route == route }) {
-                            OrbisTab.Home -> HomeScreen(
-                                onAppearance = { darkHome = it },
-                                onTab = { selectedTab = it },
-                                onRead = { navController.navigate("reader/$it") },
-                                onPlay = ::handlePlay,
-                                onMusic = { navController.navigate(Routes.AUDIO_PLAYER) },
-                                onDetail = { navController.navigate(Routes.videoDetail(it)) },
-                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                            )
-                            OrbisTab.Books -> BooksScreen(
-                                onRead = { navController.navigate("reader/$it") },
-                                barLink = barLink,
-                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                            )
-                            OrbisTab.Audio -> AudioScreen(
-                                barLink = barLink,
-                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                                onOpenSources = { navController.navigate(Routes.AUDIO_SOURCES) },
-                                onOpenCollection = { kind, id ->
-                                    navController.navigate(Routes.audioCollection(kind, id))
-                                },
-                                onOpenList = { kind -> navController.navigate(Routes.audioList(kind)) },
-                                onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
-                            )
-                            OrbisTab.Video -> VideoScreen(
-                                barLink = barLink,
-                                onOpenDetail = { brief ->
-                                    navController.navigate(Routes.videoDetail(brief))
-                                },
-                                onOpenCategory = { category ->
-                                    navController.navigate(Routes.videoCategory(category))
-                                },
-                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                                onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
-                                onOpenSourceLibrary = { sourceId, categoryId, title ->
-                                    navController.navigate(Routes.videoLibrary(sourceId, categoryId, title))
-                                },
-                                onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
-                                onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
-                                onPlay = { request -> handlePlay(request) },
-                            )
-                        }
+                Box(Modifier.fillMaxSize().background(PureBlack)) {
+                    OrbisTab.entries.forEach { tab ->
+                        if (tab in visitedTabs) {
+                            key(tab) {
+                                val active = tab == selectedTab
+                                val lifecycleOwner = remember { OrbisTabLifecycleOwner(active) }
+                                val enter = remember { androidx.compose.animation.core.Animatable(1f) }
+                                LaunchedEffect(active) {
+                                    if (active) {
+                                        enter.snapTo(0f)
+                                        enter.animateTo(
+                                            1f,
+                                            spring(dampingRatio = .86f, stiffness = 420f),
+                                        )
+                                    }
+                                }
+                                DisposableEffect(active) {
+                                    lifecycleOwner.setActive(active)
+                                    onDispose {}
+                                }
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .zIndex(if (active) 1f else 0f)
+                                        .graphicsLayer {
+                                            // 隐藏页彻底不绘制；当前页始终 alpha=1，只做整页轻微落位缩放，
+                                            // 由不透明新页直接覆盖旧页，避免两页半透明叠影。
+                                            alpha = if (active) 1f else 0f
+                                            if (active) {
+                                                val p = enter.value
+                                                scaleX = 1f + .02f * (1f - p)
+                                                scaleY = scaleX
+                                            }
+                                        }
+                                        .then(
+                                            if (active) Modifier else Modifier.pointerInput(Unit) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            },
+                                        ),
+                                ) {
+                                    CompositionLocalProvider(
+                                        LocalLifecycleOwner provides lifecycleOwner,
+                                        LocalOrbisBackdropKey provides tab.route,
+                                        LocalPageOverlay provides {},
+                                    ) {
+                                        when (tab) {
+                                            OrbisTab.Home -> HomeScreen(
+                                                onAppearance = { darkHome = it },
+                                                onTab = { selectTab(it) },
+                                                onRead = { navController.navigate("reader/$it") },
+                                                onPlay = ::handlePlay,
+                                                onMusic = { navController.navigate(Routes.AUDIO_PLAYER) },
+                                                onDetail = { navController.navigate(Routes.videoDetail(it)) },
+                                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                            )
+                                            OrbisTab.Books -> BooksScreen(
+                                                onRead = { navController.navigate("reader/$it") },
+                                                barLink = barLink,
+                                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                            )
+                                            OrbisTab.Audio -> AudioScreen(
+                                                barLink = barLink,
+                                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                                onOpenSources = { navController.navigate(Routes.AUDIO_SOURCES) },
+                                                onOpenCollection = { kind, id ->
+                                                    navController.navigate(Routes.audioCollection(kind, id))
+                                                },
+                                                onOpenList = { kind -> navController.navigate(Routes.audioList(kind)) },
+                                                onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+                                            )
+                                            OrbisTab.Video -> VideoScreen(
+                                                barLink = barLink,
+                                                onOpenDetail = { brief ->
+                                                    navController.navigate(Routes.videoDetail(brief))
+                                                },
+                                                onOpenCategory = { category ->
+                                                    navController.navigate(Routes.videoCategory(category))
+                                                },
+                                                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                                onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
+                                                onOpenSourceLibrary = { sourceId, categoryId, title ->
+                                                    navController.navigate(Routes.videoLibrary(sourceId, categoryId, title))
+                                                },
+                                                onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
+                                                onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
+                                                onPlay = { request -> handlePlay(request) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                BackHandler(enabled = selectedTab != OrbisTab.Home) { selectedTab = OrbisTab.Home }
+                BackHandler(enabled = selectedTab != OrbisTab.Home) { selectTab(OrbisTab.Home) }
             }
             composable("reader/{id}") { entry ->
                 ReaderScreen(entry.arguments?.getString("id").orEmpty()) { navController.popBackStack() }
@@ -519,5 +503,90 @@ fun OrbisApp() {
                 )
             }
         }
+    }
+
+    // ---- 根层悬浮层：底栏只组合一次，不再挂在各 Tab 页面里随切页重建/重新采样 ----
+    if (showBottomBar && currentTab != null && currentTab != OrbisTab.Home) {
+        androidx.compose.foundation.layout.Spacer(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (hasTrack) 188.dp else 116.dp)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                    androidx.compose.ui.graphics.Color.Transparent,
+                    androidx.compose.ui.graphics.Color.Black.copy(.70f),
+                    androidx.compose.ui.graphics.Color.Black.copy(.94f)
+                )))
+        )
+    }
+    val activeBackdrop = currentTab?.let { backdropRegistry.get(it.route) }
+    if (activeBackdrop != null) {
+        GlasmioBackdropProvider(activeBackdrop) {
+            AnimatedVisibility(
+                visible = showBottomBar,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ) { fullHeight -> fullHeight / 3 } + fadeIn(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ) { fullHeight -> fullHeight / 3 } + fadeOut(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                ),
+            ) {
+                OrbisLiquidBottomBar(
+                    selected = currentTab ?: OrbisTab.Home,
+                    onSelect = { tab -> selectTab(tab) },
+                    onSearch = {
+                        navController.navigate(Routes.SEARCH) { launchSingleTop = true }
+                    },
+                    onExpand = { barLink.expand() },
+                    compactProgress = compact,
+                    hintProgress = hint,
+                )
+            }
+        }
+    }
+
+    // 音库全局迷你播放条：悬浮在底栏上方（非 Tab 页时贴近底部），播放页内隐藏
+    if (miniPlayback != null && currentRoute != Routes.VIDEO_PLAYER) {
+        AudioMiniPlayerOverlay(
+            playback = miniPlayback,
+            visible = currentRoute != Routes.AUDIO_PLAYER,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .layout { measurable, bounds ->
+                    val p = compact.value.coerceIn(0f, 1f)
+                    val inset = (20.dp.toPx() + p * 66.dp.toPx()).roundToInt()
+                    val width = (bounds.maxWidth - inset * 2).coerceAtLeast(1)
+                    val child = measurable.measure(bounds.copy(minWidth = width, maxWidth = width, minHeight = 0))
+                    val bottom = if (!showBottomBar) 12.dp.roundToPx() else
+                        (80.dp.toPx() - 65.dp.toPx() * ((p - .6f) / .4f).coerceIn(0f, 1f)).roundToInt()
+                    layout(bounds.maxWidth, child.height + bottom) { child.placeRelative(inset, 0) }
+                },
+            onClick = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
+            onNext = { miniPlayback.queueManager.playNext() },
+        )
+    }
+    }
+}
+
+/** Tab 页独立生命周期：隐藏 Tab 降到 CREATED，暂停 collectAsStateWithLifecycle / Hero 自动轮播等。 */
+private class OrbisTabLifecycleOwner(initialActive: Boolean) : LifecycleOwner {
+    private val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle get() = registry
+
+    init {
+        registry.currentState = if (initialActive) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
+    }
+
+    fun setActive(active: Boolean) {
+        registry.currentState = if (active) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
     }
 }

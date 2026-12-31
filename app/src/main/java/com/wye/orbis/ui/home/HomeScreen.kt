@@ -108,10 +108,16 @@ fun HomeScreen(
     var selected by rememberSaveable { mutableStateOf(Shelf.Books) }
     var shown by remember { mutableStateOf(selected) }
     val wave = remember { Animatable(0f) }
-    LaunchedEffect(selected) {
-        if (selected != shown) {
+    var filterPulse by remember { mutableIntStateOf(0) }
+    var handledFilterPulse by remember { mutableIntStateOf(0) }
+    // 点阵只在切区 / 切筛选时各播一次；手势拖动绝不触发。
+    LaunchedEffect(selected, filterPulse) {
+        val shelfChanged = selected != shown
+        val filterChanged = filterPulse != handledFilterPulse
+        if (shelfChanged || filterChanged) {
+            handledFilterPulse = filterPulse
             wave.animateTo(1f, tween(185, easing = LinearEasing))
-            shown = selected
+            if (shelfChanged) shown = selected
             wave.snapTo(-1f)
         }
         wave.animateTo(0f, tween(220, easing = LinearEasing))
@@ -219,7 +225,7 @@ fun HomeScreen(
                     var choosing by remember { mutableStateOf(false) }
                     GlasmioMenu(expanded = choosing, onExpandedChange = { choosing = it }, itemCount = 3,
                         anchor = { open ->
-                            GlasmioIconButton(onClick = open) {
+                            GlasmioIconButton(onClick = open, size = 44.dp) {
                                 SfIcon(if (dark) "moon" else "sun.max", "首页外观", tint = ink, size = 19.dp)
                             }
                         }) { backdrop, close ->
@@ -242,7 +248,12 @@ fun HomeScreen(
                         Text(label, Modifier.clip(CircleShape)
                             .background(if (active) SystemBlue.copy(.16f) else ink.copy(.055f))
                             .border(.7.dp, if (active) SystemBlue.copy(.5f) else ink.copy(.16f), CircleShape)
-                            .clickable { filters = filters.copyOf().apply { this[selected.ordinal] = i } }
+                            .clickable {
+                                if (filters[selected.ordinal] != i) {
+                                    filters = filters.copyOf().apply { this[selected.ordinal] = i }
+                                    filterPulse++
+                                }
+                            }
                             .padding(horizontal = 16.dp, vertical = 9.dp),
                             color = if (active) (if (dark) Color(0xFF76B8FF) else Color(0xFF0063CF)) else ink.copy(.72f),
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
@@ -372,19 +383,16 @@ private fun ArchiveOrbit(
                 val pageHeight = minOf(maxHeight * 0.72f, maxWidth * (if (shelf == Shelf.Music) 0.65f else 0.84f), 410.dp)
                 val edge = (maxHeight - pageHeight) / 2
                 val pageHeightPx = with(LocalDensity.current) { pageHeight.toPx() }
-                val triggerPx = with(LocalDensity.current) { 80.dp.toPx() }
                 val coverHeight = if (items.isEmpty()) pageHeight * 0.81f else pageHeight
 
                 val dragModifier = if (items.size <= 1 && !paused) {
                     Modifier.pointerInput(shelf, filter, items.size, pageHeightPx) {
                         var startOffset = 0f
                         var totalDrag = 0f
-                        var waveTriggered = false
                         detectVerticalDragGestures(
                             onDragStart = {
                                 startOffset = dragOffset.value
                                 totalDrag = 0f
-                                waveTriggered = false
                             },
                             onDragEnd = {
                                 scope.launch {
@@ -401,13 +409,6 @@ private fun ArchiveOrbit(
                                 totalDrag += dragAmount
                                 val next = (startOffset - totalDrag / pageHeightPx).coerceIn(-1f, 1f)
                                 scope.launch { dragOffset.snapTo(next) }
-                                if (!waveTriggered && abs(totalDrag) >= triggerPx) {
-                                    waveTriggered = true
-                                    scope.launch {
-                                        wave.animateTo(1f, tween(185, easing = LinearEasing))
-                                        wave.animateTo(0f, tween(220, easing = LinearEasing))
-                                    }
-                                }
                             },
                         )
                     }
@@ -454,7 +455,7 @@ private fun ArchiveOrbit(
                         pageSpacing = 8.dp,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize(),
-                        key = { "${shelf.name}:${items.getOrNull(it)?.id ?: "empty"}" },
+                        key = { "${shelf.name}:$it:${items.getOrNull(it)?.id ?: "empty"}" },
                         userScrollEnabled = items.size > 1 && !paused,
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pager,

@@ -60,7 +60,9 @@ import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import com.wye.orbis.ui.theme.SystemRed
 import com.wye.orbis.ui.components.PageGlassHost
+import com.wye.orbis.ui.components.OrbisIconButton
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.launch
 
 /**
@@ -317,7 +319,7 @@ fun VideoSourcesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VideoGlassIconButton(
@@ -333,11 +335,7 @@ fun VideoSourcesScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                VideoGlassIconButton(
-                    systemName = "gearshape",
-                    contentDescription = "设置",
-                    onClick = onOpenSettings,
-                )
+                OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
         },
     )

@@ -3,12 +3,33 @@ package com.wye.orbis.ui.components
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 
 val LocalPageOverlay = compositionLocalOf<@Composable BoxScope.() -> Unit> { {} }
+
+/**
+ * 根层底栏需要采样当前 Tab 页面的 backdrop，但底栏本身不再挂进各页面的 GlasmioBackdropHost：
+ * 各页面把宿主记录好的 [Backdrop] 按 key 注册到这里，根层底栏用 GlasmioBackdropProvider 复用，
+ * 切 Tab 时底栏只在根层组合一次，不会跟着页面重建/重新录制。
+ */
+class OrbisPageBackdropRegistry {
+    private val backdrops = HashMap<Any, Backdrop>()
+
+    fun register(key: Any, backdrop: Backdrop) {
+        backdrops[key] = backdrop
+    }
+
+    fun get(key: Any): Backdrop? = backdrops[key]
+}
+
+val LocalOrbisBackdropRegistry = compositionLocalOf<OrbisPageBackdropRegistry?> { null }
+val LocalOrbisBackdropKey = compositionLocalOf<Any?> { null }
 
 @Composable
 fun PageGlassHost(
@@ -19,7 +40,8 @@ fun PageGlassHost(
     GlasmioBackdropHost(
         modifier = modifier,
         sampledContent = { sampledContent() },
-        overlayContent = {
+        overlayContent = { backdrop ->
+            registerPageBackdrop(backdrop)
             overlayContent()
             LocalPageOverlay.current.invoke(this)
         },
@@ -37,6 +59,19 @@ fun OrbisGlassPage(background: androidx.compose.ui.graphics.Color = PureBlack, c
     GlasmioBackdropHost(
         sampledColor = background,
         modifier = Modifier.fillMaxSize(),
-        overlayContent = { content(); LocalPageOverlay.current.invoke(this) },
+        overlayContent = { backdrop ->
+            registerPageBackdrop(backdrop)
+            content()
+            LocalPageOverlay.current.invoke(this)
+        },
     )
+}
+
+@Composable
+private fun registerPageBackdrop(backdrop: Backdrop) {
+    val registry = LocalOrbisBackdropRegistry.current ?: return
+    val key = LocalOrbisBackdropKey.current ?: return
+    // 在组件组合阶段登记（只写普通 HashMap，不触发状态写入），保证同帧稍后组合的根层底栏
+    // 立即拿到新 Tab 的 backdrop，不会闪一帧旧背景或空白玻璃。
+    remember(backdrop, registry, key) { registry.register(key, backdrop) }
 }

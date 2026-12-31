@@ -33,6 +33,8 @@ import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.components.PageGlassHost
+import com.wye.orbis.ui.components.OrbisIconButton
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.flow.flowOf
 
 /** 影库观看记录：读取本地全部进度，点击卡片直接续播 */
@@ -99,7 +101,7 @@ fun VideoHistoryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VideoGlassIconButton(
@@ -115,11 +117,7 @@ fun VideoHistoryScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                VideoGlassIconButton(
-                    systemName = "gearshape",
-                    contentDescription = "设置",
-                    onClick = onOpenSettings,
-                )
+                OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
         },
     )

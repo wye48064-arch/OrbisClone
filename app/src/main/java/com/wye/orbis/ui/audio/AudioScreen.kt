@@ -37,7 +37,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wye.orbis.OrbisApplication
 import com.wye.orbis.data.audio.MusicTrack
 import com.wye.orbis.ui.components.OrbisGlassPage
+import com.wye.orbis.ui.components.OrbisIconButton
 import com.wye.orbis.ui.components.OrbisLargeTitleBar
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.theme.PureBlack
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
@@ -112,12 +114,8 @@ fun AudioScreen(
                     onSelect = { page = it },
                     onLongPress = { page = page.next() },
                 )
-                AudioGlassIconButton(
-                    systemName = "gearshape",
-                    contentDescription = "设置",
-                    onClick = onOpenSettings,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
+                Spacer(Modifier.width(8.dp))
+                OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
             Text(page.label, Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp),
                 color = LabelPrimary, fontSize = 32.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
@@ -168,6 +166,8 @@ private fun AudioPageSwitchButton(
                 contentDescription = "切换页面（长按循环）",
                 onClick = open,
                 onLongClick = onLongPress,
+                buttonSize = 44.dp,
+                iconSize = 19.dp,
             )
         },
     ) { backdrop, close ->

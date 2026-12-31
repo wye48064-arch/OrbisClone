@@ -112,7 +112,9 @@ import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import com.wye.orbis.ui.components.PageGlassHost
+import com.wye.orbis.ui.components.OrbisIconButton
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1053,7 +1055,7 @@ fun VideoDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     VideoGlassIconButton(
@@ -1062,12 +1064,6 @@ fun VideoDetailScreen(
                         onClick = onBack,
                     )
                     Spacer(Modifier.weight(1f))
-                    VideoGlassIconButton(
-                        systemName = "gearshape",
-                        contentDescription = "设置",
-                        onClick = onOpenSettings,
-                    )
-                    Spacer(Modifier.width(8.dp))
                     Box {
                         VideoGlassIconButton(
                             systemName = "ellipsis",
@@ -1093,6 +1089,8 @@ fun VideoDetailScreen(
                             ),
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
                 }
             }
         },
