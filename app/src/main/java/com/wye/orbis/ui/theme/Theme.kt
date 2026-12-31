@@ -12,13 +12,14 @@ val accents = listOf("冰川" to Color(0xFF5B8CFF), "靛紫" to Color(0xFF8B6CF6
     "松石" to Color(0xFF3FB8C9), "珊瑚" to Color(0xFFFF7A6B),
     "琥珀" to Color(0xFFF5A623), "薄荷" to Color(0xFF4FBF8F))
 
-data class Appearance(val mode: Int, val monet: Boolean, val accent: Int, val compactBar: Boolean, val start: Int)
+data class Appearance(val mode: Int, val monet: Boolean, val accent: Int, val compactBar: Boolean, val start: Int, val hideMiniInLibraries: Boolean = false)
 val LocalAppearance = compositionLocalOf { Appearance(0, false, 0, true, 0) }
 val LocalDark = compositionLocalOf { true }
 
 private fun SharedPreferences.readAppearance() = Appearance(
     getInt("home", 0).coerceIn(0, 2), getBoolean("monet", false),
-    getInt("accent", 0).coerceIn(accents.indices), getBoolean("compact", true), getInt("start", 0)
+    getInt("accent", 0).coerceIn(accents.indices), getBoolean("compact", true), getInt("start", 0),
+    getBoolean("hideMiniInLibraries", false)
 )
 
 @Composable

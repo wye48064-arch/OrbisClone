@@ -22,10 +22,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Brush
-import com.wye.orbis.ui.components.scrollEdge
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,8 +60,6 @@ import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicTrack
 
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
-import com.wye.orbis.ui.components.liquid.orbisBarScroll
-import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.Separator
@@ -70,36 +69,17 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.launch
 
 @Composable
-private fun AudioScrollColumn(
-    barLink: OrbisBarScrollLink,
-    content: @Composable () -> Unit,
-) {
-    val scrollState = rememberOrbisPageScrollState(barLink)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 空态内容不足一屏时也保留 120dp 可滚动余量，向上滑仍可触发底栏收缩。
-        val contentMinHeight = (maxHeight - 164.dp).coerceAtLeast(0.dp) + 120.dp
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .orbisBarScroll(barLink, scrollState),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = contentMinHeight),
-            ) {
-                content()
-            }
-            // 给迷你播放条 + 玻璃底栏留出空间
-            Spacer(Modifier.height(164.dp))
-        }
-    }
+private fun MusicHeading(title: String) {
+    Text(title, Modifier.fillMaxWidth().padding(start = 20.dp, bottom = 10.dp),
+        color = LabelPrimary, fontSize = 32.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
 fun RecommendedPage(
     addLocal: () -> Unit,
     barLink: OrbisBarScrollLink,
+    list: LazyListState,
+    inset: Dp,
     vm: AudioViewModel,
     onOpenSources: () -> Unit,
     onOpenCollection: (String, String) -> Unit,
@@ -110,8 +90,12 @@ fun RecommendedPage(
     val loading by vm.homeLoading.collectAsStateWithLifecycle()
     val enabledCount = sources.count { it.enabled }
 
-    AudioScrollColumn(barLink) {
-        Spacer(Modifier.height(4.dp))
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+        contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
+        item("heading") { MusicHeading("首页") }
+        item("feed") {
+        val minHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - inset - 120.dp).coerceAtLeast(0.dp)
+        Column(Modifier.fillMaxWidth().heightIn(min = minHeight)) {
         if (home.usingPlaceholder) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 80.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -129,7 +113,7 @@ fun RecommendedPage(
                     Text("管理音源", Modifier.clickable(onClick = onOpenSources).padding(14.dp), color = SystemBlue, fontSize = 15.sp)
                 }
             }
-            return@AudioScrollColumn
+            return@Column
         }
         if (loading) {
             Row(
@@ -195,7 +179,8 @@ fun RecommendedPage(
                 )
             }
         }
-
+        }
+        }
     }
 }
 
@@ -253,17 +238,18 @@ private fun CompactTrackCard(
 fun ExplorePage(
     onOpenCollection: (String, String) -> Unit,
     barLink: OrbisBarScrollLink,
+    list: LazyListState,
+    inset: Dp,
     vm: AudioViewModel,
     onPlay: (List<MusicTrack>, Int) -> Unit,
 ) {
     val state by vm.explore.collectAsStateWithLifecycle()
     val home by vm.home.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
-    val list = rememberLazyListState()
     androidx.compose.runtime.LaunchedEffect(state.query) { if (state.query.isNotBlank()) list.scrollToItem(0) }
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).scrollEdge {
-        if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
-    }, state = list, contentPadding = PaddingValues(bottom = 164.dp)) {
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+        contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
+        item("heading") { MusicHeading("发现") }
         item(key = "search") {
             Row(
                 modifier = Modifier
@@ -359,6 +345,8 @@ fun ExplorePage(
 @Composable
 fun LibraryPage(
     barLink: OrbisBarScrollLink,
+    list: LazyListState,
+    inset: Dp,
     vm: AudioViewModel,
     onOpenSources: () -> Unit,
     onOpenCollection: (String, String) -> Unit,
@@ -375,12 +363,11 @@ fun LibraryPage(
     val login by vm.account.signedIn.collectAsStateWithLifecycle()
     val profile by vm.account.displayName.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
-    val list = rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val tracks = when (tab) { 1 -> liked; 2 -> recents; 3 -> local; else -> emptyList() }
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).scrollEdge {
-        if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
-    }, state = list, contentPadding = PaddingValues(bottom = 164.dp)) {
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+        contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
+        item("heading") { MusicHeading("媒体库") }
         item(key = "account") {
             Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSources).padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {

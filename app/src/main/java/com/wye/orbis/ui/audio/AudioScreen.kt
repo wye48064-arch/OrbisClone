@@ -1,6 +1,12 @@
 package com.wye.orbis.ui.audio
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -99,12 +105,54 @@ fun AudioScreen(
     }
 
     OrbisGlassPage {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PureBlack),
-        ) {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
+        val density = LocalDensity.current
+        var toolbar by remember { mutableStateOf(0.dp) }
+        pages.SaveableStateProvider(page.name) {
+            val list = rememberLazyListState()
+            val edge = rememberGlasmioHeaderScrollEdgeState(list)
+            DisposableEffect(page) { barLink.expand(); onDispose {} }
+            GlasmioPinnedPage(
+                title = "", bottomPadding = 0.dp, modifier = Modifier.fillMaxSize(),
+                backgroundColor = PureBlack, topBarBlurProgressProvider = { edge.value },
+                content = { padding ->
+                    val top = maxOf(toolbar, padding.calculateTopPadding()) + 8.dp
+                    when (page) {
+                        AudioPage.Recommended -> RecommendedPage(
+                            addLocal = addLocal,
+                            barLink = barLink,
+                            list = list,
+                            inset = top,
+                            vm = vm,
+                            onOpenSources = onOpenSources,
+                            onOpenCollection = onOpenCollection,
+                            onPlay = playAndOpen,
+                        )
+                        AudioPage.Explore -> ExplorePage(
+                            onOpenCollection = onOpenCollection,
+                            barLink = barLink,
+                            list = list,
+                            inset = top,
+                            vm = vm,
+                            onPlay = playAndOpen,
+                        )
+                        AudioPage.Library -> LibraryPage(
+                            barLink = barLink,
+                            list = list,
+                            inset = top,
+                            vm = vm,
+                            onOpenSources = onOpenSources,
+                            onOpenCollection = onOpenCollection,
+                            onOpenList = onOpenList,
+                            onPlay = playAndOpen,
+                        )
+                    }
+                },
+            )
+        }
+            Row(Modifier.fillMaxWidth()
+                .onSizeChanged { toolbar = with(density) { it.height.toDp() } }
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                .statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     MusicSourceButton(vm, addLocal, onOpenSources)
@@ -117,35 +165,6 @@ fun AudioScreen(
                 Spacer(Modifier.width(8.dp))
                 OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
-            Text(page.label, Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp),
-                color = LabelPrimary, fontSize = 32.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            pages.SaveableStateProvider(page.name) {
-                when (page) {
-                    AudioPage.Recommended -> RecommendedPage(
-                        addLocal = addLocal,
-                        barLink = barLink,
-                        vm = vm,
-                        onOpenSources = onOpenSources,
-                        onOpenCollection = onOpenCollection,
-                        onPlay = playAndOpen,
-                    )
-                    AudioPage.Explore -> ExplorePage(
-                        onOpenCollection = onOpenCollection,
-                        barLink = barLink,
-                        vm = vm,
-                        onPlay = playAndOpen,
-                    )
-                    AudioPage.Library -> LibraryPage(
-                        barLink = barLink,
-                        vm = vm,
-                        onOpenSources = onOpenSources,
-                        onOpenCollection = onOpenCollection,
-                        onOpenList = onOpenList,
-                        onPlay = playAndOpen,
-                    )
-                }
-            }
-        }
     }
 }
 

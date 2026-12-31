@@ -72,6 +72,11 @@ data class GlassMenuEntry(
  *
  * 用法与 Material DropdownMenu 相同：放进包住触发按钮的 Box 里即可。
  */
+internal fun Modifier.orbisMenuGlass(shape: RoundedCornerShape) = clip(shape)
+    .background(Brush.verticalGradient(listOf(Color(0xB329292B), Color(0xA61B1B1D))))
+    .background(Color.White.copy(alpha = 0.12f))
+    .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+
 @Composable
 fun GlassPopupMenu(
     expanded: Boolean,
@@ -144,15 +149,7 @@ fun GlassPopupMenu(
                     transformOrigin = TransformOrigin(1f, 0f)
                 }
                 .shadow(14.dp, shape, clip = false)
-                .clip(shape)
-                .background(
-                    Brush.verticalGradient(
-                        // 提高半透明比例让底层画面颜色能透出来，叠 12% 白后仍保底可读，不再是实心黑块
-                        listOf(Color(0xB329292B), Color(0xA61B1B1D)),
-                    ),
-                )
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), shape),
+                .orbisMenuGlass(shape),
         ) {
             Column(
                 modifier = Modifier

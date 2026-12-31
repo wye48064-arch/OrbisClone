@@ -1100,44 +1100,11 @@ fun VideoDetailScreen(
     )
 
     state.autoSourceMessage?.let { message ->
-        OrbisDialog(
-            onDismissRequest = vm::dismissAutoSourceMessage,
-            containerColor = SurfaceElevated,
-            titleContentColor = LabelPrimary,
-            textContentColor = LabelSecondary,
-            title = { Text("暂时无法播放", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text(message, fontSize = 14.sp, lineHeight = 20.sp) },
-            confirmButton = {
-                if (state.importedSourcesCount == 0) {
-                    TextButton(onClick = {
-                        vm.dismissAutoSourceMessage()
-                        onOpenSources()
-                    }) {
-                        Text("导入片源", color = SystemBlue, fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    TextButton(onClick = {
-                        vm.dismissAutoSourceMessage()
-                        scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
-                    }) {
-                        Text("查看资源来源", color = SystemBlue, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            },
-            dismissButton = {
-                if (state.importedSourcesCount > 0) {
-                    TextButton(onClick = {
-                        vm.dismissAutoSourceMessage()
-                        onOpenSources()
-                    }) {
-                        Text("导入片源", color = LabelSecondary)
-                    }
-                } else {
-                    TextButton(onClick = vm::dismissAutoSourceMessage) {
-                        Text("取消", color = LabelSecondary)
-                    }
-                }
-            },
+        com.wye.orbis.ui.components.SourceActionDialog(
+            message, state.importedSourcesCount == 0,
+            dismiss = vm::dismissAutoSourceMessage,
+            importSources = onOpenSources,
+            viewSources = { scope.launch { scrollState.animateScrollTo(scrollState.maxValue) } },
         )
     }
 }

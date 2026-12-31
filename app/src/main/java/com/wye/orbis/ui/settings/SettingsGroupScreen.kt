@@ -106,6 +106,10 @@ fun SettingsGroupScreen(group: SettingsGroup, onBack: () -> Unit, onOpenAudioSou
                         val shuffle by queue.shuffleEnabled.collectAsStateWithLifecycle()
                         val repeat by queue.repeatMode.collectAsStateWithLifecycle()
                         val minutes by music.sleepMinutes.collectAsStateWithLifecycle()
+                        Toggle("在书库和影库自动隐藏迷你条", appearance.hideMiniInLibraries) {
+                            prefs.edit().putBoolean("hideMiniInLibraries", it).apply()
+                        }
+                        Caption("隐藏时音乐继续播放。点迷你条的关闭按钮会结束播放并保留历史进度。")
                         Toggle("随机播放", shuffle) { queue.toggleShuffle() }
                         Options("循环播放", listOf("关闭", "单曲循环", "列表循环"), repeat, queue::setRepeatMode)
                         val times = listOf(0, 15, 30, 45, 60)
@@ -242,7 +246,7 @@ private fun transfer(context: Context, uri: Uri, restore: Boolean) {
         JSONObject(String(buffer, 0, size)).also { json -> require(json.getInt("orbisPreferences") == 1) }
     } else JSONObject().put("orbisPreferences", 1)
     val changes = listOf(
-        Triple(app, mapOf("home" to (0..2), "start" to (0..3), "accent" to accents.indices), listOf("monet", "compact")),
+        Triple(app, mapOf("home" to (0..2), "start" to (0..3), "accent" to accents.indices), listOf("monet", "compact", "hideMiniInLibraries")),
         Triple(books, mapOf("theme" to (0..2), "size" to (14..32), "spacing" to (4..20)), listOf("serif"))
     ).map { (store, numbers, flags) ->
         val edit = store.edit()

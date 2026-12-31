@@ -40,6 +40,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -227,14 +229,7 @@ fun Modifier.audioScaleClickable(enabled: Boolean = true, onClick: () -> Unit): 
 
 @Composable
 fun AudioPlaceholderCover(seed: Int, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Canvas(modifier) {
-        val tint = seedAccent(seed)
-        drawRect(Brush.linearGradient(listOf(tint, Color(0xFF10182B))))
-        val radius = size.minDimension * .39f
-        drawCircle(Brush.sweepGradient(listOf(Color.Black, Color(0xFF485468), Color.Black, Color(0xFF35404A), Color.Black)), radius)
-        drawCircle(tint, radius * .35f)
-        drawCircle(Color.Black, radius * .06f)
-    }
+    com.wye.orbis.ui.components.DefaultArtwork(com.wye.orbis.ui.components.ArtworkKind.Album, seed, modifier)
 }
 
 @Composable
@@ -245,11 +240,12 @@ fun AudioCover(
     cornerRadius: Dp = 12.dp,
 ) {
     val context = LocalContext.current
+    var failed by remember(coverUrl) { mutableStateOf(false) }
     Box(
         modifier = modifier.clip(RoundedCornerShape(cornerRadius)).background(SurfaceElevated),
         contentAlignment = Alignment.Center,
     ) {
-        if (!coverUrl.isNullOrBlank()) {
+        if (!coverUrl.isNullOrBlank() && !failed) {
             val model = remember(coverUrl, context) {
                 ImageRequest.Builder(context.applicationContext)
                     .data(coverUrl)
@@ -258,6 +254,7 @@ fun AudioCover(
             }
             AsyncImage(
                 model = model,
+                onError = { failed = true },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -527,7 +524,7 @@ fun AudioMiniPlayer(
             modifier = Modifier.fillMaxSize().padding(start = 9.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (this@BoxWithConstraints.maxWidth >= 166.dp) {
+            if (this@BoxWithConstraints.maxWidth >= 194.dp) {
                 AudioCover(current.coverUrl, seedFor(current.id), Modifier.size(32.dp), 8.dp)
                 Spacer(Modifier.width(8.dp))
             }
@@ -561,12 +558,20 @@ fun AudioMiniPlayer(
                     )
                 }
             }
-            if (this@BoxWithConstraints.maxWidth >= 212.dp) PlainAudioIcon(
+            if (this@BoxWithConstraints.maxWidth >= 244.dp) PlainAudioIcon(
                 systemName = "forward.end.fill",
                 contentDescription = "下一首",
                 onClick = onNext,
                 tint = LabelPrimary,
                 iconSize = 16.dp,
+                buttonSize = 38.dp,
+            )
+            PlainAudioIcon(
+                systemName = "xmark",
+                contentDescription = "关闭迷你播放器",
+                onClick = { playback.setSleepTimer(0); playback.queueManager.clear() },
+                tint = LabelPrimary.copy(alpha = .82f),
+                iconSize = 14.dp,
                 buttonSize = 38.dp,
             )
         }

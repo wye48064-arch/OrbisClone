@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clipToBounds
 import com.wye.orbis.ui.video.toBrief
 import io.github.neoruaa.glasmio.ui.GlasmioButton
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -541,15 +540,6 @@ private fun ShelfCover(
     val music = shelf == Shelf.Music
     val width = if (music) height else height * 0.71f
     val shape = RoundedCornerShape(if (music) 6.dp else 10.dp)
-    val blue = when (shelf) {
-        Shelf.Books -> when (Math.floorMod(item?.title?.hashCode() ?: 0, 3)) {
-            1 -> Color(0xFF506182)
-            2 -> Color(0xFF1D4F85)
-            else -> Color(0xFF478BCF)
-        }
-        Shelf.Music -> Color(0xFF607EAB)
-        Shelf.Movies -> Color(0xFF394C69)
-    }
     val coverHeightPx = with(LocalDensity.current) { height.toPx() }
     val depthPx = coverHeightPx * 0.06f
     val depth = height * 0.06f
@@ -615,20 +605,20 @@ private fun ShelfCover(
         }
 
         Box(Modifier.fillMaxSize().clip(shape)
-            .background(Brush.linearGradient(listOf(blue, Color(0xFF10243F), Color(0xFF070D17))))
             .border(1.dp, Color.White.copy(alpha = 0.24f), shape)) {
-            Canvas(Modifier.fillMaxSize()) {
-                val unit = size.minDimension
-                for (i in 0..14) {
-                    drawCircle(Color.White.copy(alpha = 0.12f), unit * (0.26f + i * 0.033f),
-                        center = Offset(size.width * 0.83f, size.height * 0.92f), style = Stroke(1.dp.toPx()))
-                }
+            val kind = when (shelf) {
+                Shelf.Books -> ArtworkKind.Book
+                Shelf.Music -> ArtworkKind.Album
+                Shelf.Movies -> ArtworkKind.Cinema
             }
-            if (item == null) {
-                SfIcon(shelf.symbol, null, tint = Color.White, size = width * 0.25f, modifier = Modifier.align(Alignment.Center))
-            } else {
-                Text(item.title, Modifier.align(Alignment.CenterStart).padding(18.dp), color = Color.White,
-                    fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            DefaultArtwork(kind, item?.id?.hashCode()?.and(Int.MAX_VALUE) ?: 0, Modifier.fillMaxSize())
+            if (item != null) {
+                if (shelf != Shelf.Music) {
+                    Text(item.title, Modifier.align(Alignment.BottomStart).padding(start = width * .14f,
+                        end = 14.dp, bottom = height * .09f), color = Color.White,
+                        fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
                 item.cover?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
             if (shelf == Shelf.Books) {
