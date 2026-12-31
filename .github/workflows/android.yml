@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main, fix-video-source, feat-tab-motion, feat/orbis-editorial-visual ]
+    branches: [ main, fix-video-source, feat-tab-motion, feat/orbis-editorial-visual, feat/codex-continuation ]
   workflow_dispatch:
 
 permissions:

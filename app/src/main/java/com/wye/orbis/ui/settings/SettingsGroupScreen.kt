@@ -109,7 +109,7 @@ fun SettingsGroupScreen(group: SettingsGroup, onBack: () -> Unit, onOpenAudioSou
                         Toggle("在书库和影库自动隐藏迷你条", appearance.hideMiniInLibraries) {
                             prefs.edit().putBoolean("hideMiniInLibraries", it).apply()
                         }
-                        Caption("隐藏时音乐继续播放。点迷你条的关闭按钮会结束播放并保留历史进度。")
+                        Caption("隐藏时音乐继续播放。点迷你条右侧的关闭按钮会停止播放并清空当前队列，不影响历史记录。")
                         Toggle("随机播放", shuffle) { queue.toggleShuffle() }
                         Options("循环播放", listOf("关闭", "单曲循环", "列表循环"), repeat, queue::setRepeatMode)
                         val times = listOf(0, 15, 30, 45, 60)
