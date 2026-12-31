@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -14,7 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-// 从缩略图上、下两个区域取色。光晕在图层上移动，不逐帧解码或读取封面。
+// 从缩略图上、下两个区域取色。直接在满屏层移动径向光心，不旋转矩形图层，边缘永远柔和无裁切线。
 @Composable
 fun PlayerMeshBackground(coverUrl: String?, seed: Int, isPlaying: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -36,19 +35,24 @@ fun PlayerMeshBackground(coverUrl: String?, seed: Int, isPlaying: Boolean, modif
             drift.animateTo(end, tween(12500, easing = FastOutSlowInEasing))
         }
     }
-    Crossfade(tones, modifier.clipToBounds().background(Color.Black), tween(580), label = "artwork") { (a, b) ->
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(a.copy(.96f), lerp(a,b,.55f).copy(.66f), lerp(Color(0xFF090A10), a, .25f))))) {
-            Box(Modifier.fillMaxSize().graphicsLayer {
-                rotationZ = (drift.value - .5f) * 23f
-                translationX = size.width * (drift.value - .5f) * .46f
-                scaleX = 1.4f
-            }.drawWithCache {
-                val light = Brush.radialGradient(listOf(lerp(a, Color.White, .32f).copy(.88f), a.copy(0f)),
-                    Offset(size.width * .28f, size.height * .26f), size.height * .65f)
-                val low = Brush.radialGradient(listOf(b.copy(.79f), b.copy(0f)),
-                    Offset(size.width * .86f, size.height * .52f), size.height * .51f)
-                onDrawBehind { drawRect(light); drawRect(low) }
-            })
-        }
+    Crossfade(tones, modifier.background(Color.Black), tween(580), label = "artwork") { (a, b) ->
+        Box(
+            Modifier.fillMaxSize()
+                .background(Brush.verticalGradient(listOf(a.copy(.96f), lerp(a, b, .55f).copy(.66f), lerp(Color(0xFF090A10), a, .25f))))
+                .drawWithCache {
+                    val d = drift.value
+                    val light = Brush.radialGradient(
+                        listOf(lerp(a, Color.White, .28f).copy(.78f), a.copy(0f)),
+                        center = Offset(size.width * (.22f + .48f * d), size.height * (.22f + .14f * d)),
+                        radius = size.width * 1.05f,
+                    )
+                    val low = Brush.radialGradient(
+                        listOf(b.copy(.72f), b.copy(0f)),
+                        center = Offset(size.width * (.88f - .40f * d), size.height * (.62f - .16f * d)),
+                        radius = size.width * .98f,
+                    )
+                    onDrawBehind { drawRect(low); drawRect(light) }
+                }
+        ) {}
     }
 }

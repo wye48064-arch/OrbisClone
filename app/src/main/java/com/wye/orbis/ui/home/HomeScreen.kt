@@ -550,14 +550,23 @@ private fun ShelfCover(
     Box(outerModifier) {
         if (music || shelf == Shelf.Movies) {
             val discFactor = if (music) 0.93f else 0.80f
-            val discOffset = width * if (music) 0.21f else 0.14f
+            val discOffset = width * if (music) 0.21f else 0.10f
             Canvas(Modifier.align(Alignment.CenterEnd).offset(x = discOffset).size(width * discFactor)) {
                 val r = size.minDimension / 2
-                drawCircle(Brush.sweepGradient(listOf(Color.Black, Color(0xFF54585E), Color.Black,
-                    Color(0xFF09090A), Color(0xFF494C52), Color.Black)), r)
-                for (i in 12..40) drawCircle(Color.White.copy(alpha = 0.12f), i * r / 41, style = Stroke(1f))
-                drawCircle(accent, r * 0.28f)
-                drawCircle(Color.Black, r * 0.05f)
+                if (music) {
+                    drawCircle(Brush.sweepGradient(listOf(Color.Black, Color(0xFF54585E), Color.Black,
+                        Color(0xFF09090A), Color(0xFF494C52), Color.Black)), r)
+                    for (i in 12..40) drawCircle(Color.White.copy(alpha = 0.12f), i * r / 41, style = Stroke(1f))
+                    drawCircle(accent, r * 0.28f)
+                    drawCircle(Color.Black, r * 0.05f)
+                } else {
+                    drawCircle(Brush.sweepGradient(listOf(Color(0xFFD8E6F5), Color(0xFF5BB8FF), Color(0xFFE9B8FF),
+                        Color(0xFFB7F5E3), Color(0xFFD8E6F5), Color(0xFF6C8FE8), Color(0xFFD8E6F5))), r)
+                    for (i in 6..24) drawCircle(Color.White.copy(alpha = 0.22f), i * r / 25, style = Stroke(1.2f))
+                    drawCircle(Color(0xFFB8C4D4), r * 0.30f)
+                    drawCircle(Color(0xFFEEF3FA), r * 0.25f)
+                    drawCircle(Color(0xFF243044), r * 0.09f)
+                }
             }
         }
 

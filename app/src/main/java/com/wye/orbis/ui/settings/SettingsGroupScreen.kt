@@ -121,10 +121,10 @@ fun SettingsGroupScreen(group: SettingsGroup, onBack: () -> Unit, onOpenAudioSou
                     }
                     SettingsGroup.Security -> {
                         val account = app.musicRepository.account
-                        val login by account.signedIn.collectAsStateWithLifecycle()
-                        Caption(if (login == null) "未登录音源账号" else "当前授权仅在本次应用运行期间有效")
+                        val logins by account.signedInIds.collectAsStateWithLifecycle()
+                        Caption(if (logins.isEmpty()) "未登录音源账号" else "已登录 ${logins.size} 个音源账号 · 授权仅在本次应用运行期间有效，退出后清除")
                         Action("管理音源账号", onOpenAudioSources)
-                        if (login != null) Action("退出音乐账号") { account.logout() }
+                        if (logins.isNotEmpty()) Action("退出全部音乐账号") { account.logoutAll() }
                         Action("清除影视搜索记录") {
                             confirmation = "清除全部影视搜索记录？" to suspend { app.videoLibraryStore.clearSearches() }
                         }

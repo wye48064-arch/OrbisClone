@@ -193,6 +193,14 @@ class PlaybackQueueManager(
         player.repeatMode = if (repeat.value == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
+    /** 将当前曲目追加到待播队列末尾（不打断播放），已存在则返回 false。 */
+    fun enqueue(track: MusicTrack): Boolean {
+        if (track.isPlaceholder) return false
+        if (songs.value.any { it.id == track.id }) return false
+        songs.value = songs.value + track
+        return true
+    }
+
     fun removeAt(index: Int) {
         if (index !in songs.value.indices) return
         songs.value = songs.value.filterIndexed { i, _ -> i != index }

@@ -85,7 +85,8 @@ fun AudioSourcesScreen(
     val store = remember { app.container.musicSourceStore }
     val sources by store.sources.collectAsStateWithLifecycle(initialValue = emptyList())
     val account = app.container.musicRepository.account
-    val signedIn by account.signedIn.collectAsStateWithLifecycle()
+    val signedInIds by account.signedInIds.collectAsStateWithLifecycle()
+    val accountNames by account.accountNames.collectAsStateWithLifecycle()
     var selectedAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     sources.find { it.id == selectedAccount && it.enabled }?.let { source ->
         MusicAccountDialog(source, account) { selectedAccount = null }
@@ -260,12 +261,32 @@ fun AudioSourcesScreen(
                             },
                         )
                         if (source.enabled) {
-                            if (source.oauth != null || source.qrLogin != null) {
-                                androidx.compose.material3.TextButton({ selectedAccount = source.id }) {
-                                    Text(if (signedIn == source.id) "已登录 · 管理账号" else "登录 · ${source.name}")
+                            val hasAuth = source.oauth != null || source.qrLogin != null
+                            val isSigned = source.id in signedInIds
+                            val label = when {
+                                isSigned -> "已登录 · ${accountNames[source.id] ?: source.name}"
+                                hasAuth -> "登录 · ${source.name}"
+                                else -> "此音源未提供登录接口"
+                            }
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 8.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SurfaceElevated)
+                                    .border(.7.dp, if (isSigned) SystemBlue.copy(.38f) else com.wye.orbis.ui.theme.Separator, RoundedCornerShape(14.dp))
+                                    .then(if (hasAuth || isSigned) Modifier.clickable { selectedAccount = source.id } else Modifier)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SfIcon("person", null, tint = if (isSigned) SystemBlue else LabelSecondary, size = 17.dp)
+                                Spacer(Modifier.width(9.dp))
+                                Text(label, color = if (isSigned) SystemBlue else if (hasAuth) LabelPrimary else LabelSecondary,
+                                    fontSize = 13.sp, fontWeight = if (isSigned) FontWeight.Medium else FontWeight.Normal,
+                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                if (hasAuth || isSigned) {
+                                    SfIcon("chevron.right", null, tint = LabelSecondary, size = 11.dp)
                                 }
-                            } else Text("此音源未提供登录接口", color = LabelSecondary, fontSize = 13.sp,
-                                modifier = Modifier.padding(10.dp))
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                     }

@@ -70,7 +70,15 @@ fun SourceActionDialog(
 ) {
     Dialog(onDismissRequest = dismiss) {
         val shape = RoundedCornerShape(18.dp)
-        Column(Modifier.widthIn(max = 326.dp).fillMaxWidth().orbisMenuGlass(shape)) {
+        var open by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { open = true }
+        val scale by androidx.compose.animation.core.animateFloatAsState(
+            if (open) 1f else 0.92f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 420f),
+            label = "source-dialog",
+        )
+        val alpha by androidx.compose.animation.core.animateFloatAsState(if (open) 1f else 0f, tween(160), label = "source-dialog-alpha")
+        Column(Modifier.widthIn(max = 326.dp).fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }.orbisMenuGlass(shape)) {
             Column(Modifier.padding(horizontal = 19.dp, vertical = 18.dp)) {
                 Text(if (noSources) "需要添加片源" else "暂时无法播放",
                     color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)

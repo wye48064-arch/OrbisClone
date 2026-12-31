@@ -5,8 +5,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage
+import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderCollapseState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
+import io.github.neoruaa.glasmio.ui.GlasmioTopBar
+import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionStyle
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -106,16 +111,25 @@ fun AudioScreen(
 
     OrbisGlassPage {
         val density = LocalDensity.current
-        var toolbar by remember { mutableStateOf(0.dp) }
-        pages.SaveableStateProvider(page.name) {
-            val list = rememberLazyListState()
-            val edge = rememberGlasmioHeaderScrollEdgeState(list)
-            DisposableEffect(page) { barLink.expand(); onDispose {} }
-            GlasmioPinnedPage(
-                title = "", bottomPadding = 0.dp, modifier = Modifier.fillMaxSize(),
-                backgroundColor = PureBlack, topBarBlurProgressProvider = { edge.value },
-                content = { padding ->
-                    val top = maxOf(toolbar, padding.calculateTopPadding()) + 8.dp
+        val statusTop = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+        val headerTopInset = statusTop + 62.dp + 12.dp
+        val pageBackdrop = rememberLayerBackdrop()
+        var collapseProvider by remember { mutableStateOf<(() -> Float)?>(null) }
+        Box(Modifier.fillMaxSize()) {
+            pages.SaveableStateProvider(page.name) {
+                val list = rememberLazyListState()
+                val collapse = rememberGlasmioHeaderCollapseState(list)
+                val edge = rememberGlasmioHeaderScrollEdgeState(list)
+                SideEffect { collapseProvider = { collapse.value } }
+                DisposableEffect(page) { barLink.expand(); onDispose {} }
+                GlasmioPageBody(
+                    contentPadding = PaddingValues(top = headerTopInset),
+                    topBarBlurProgress = { edge.value },
+                    modifier = Modifier.fillMaxSize(),
+                    backgroundColor = PureBlack,
+                    backdrop = pageBackdrop,
+                ) { padding ->
+                    val top = maxOf(headerTopInset, padding.calculateTopPadding())
                     when (page) {
                         AudioPage.Recommended -> RecommendedPage(
                             addLocal = addLocal,
@@ -126,6 +140,7 @@ fun AudioScreen(
                             onOpenSources = onOpenSources,
                             onOpenCollection = onOpenCollection,
                             onPlay = playAndOpen,
+                            collapseProgress = { collapse.value },
                         )
                         AudioPage.Explore -> ExplorePage(
                             onOpenCollection = onOpenCollection,
@@ -134,6 +149,7 @@ fun AudioScreen(
                             inset = top,
                             vm = vm,
                             onPlay = playAndOpen,
+                            collapseProgress = { collapse.value },
                         )
                         AudioPage.Library -> LibraryPage(
                             barLink = barLink,
@@ -144,27 +160,31 @@ fun AudioScreen(
                             onOpenCollection = onOpenCollection,
                             onOpenList = onOpenList,
                             onPlay = playAndOpen,
+                            collapseProgress = { collapse.value },
                         )
                     }
-                },
-            )
-        }
-            Row(Modifier.fillMaxWidth()
-                .onSizeChanged { toolbar = with(density) { it.height.toDp() } }
-                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-                .statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    MusicSourceButton(vm, addLocal, onOpenSources)
                 }
-                AudioPageSwitchButton(
-                    current = page,
-                    onSelect = { page = it },
-                    onLongPress = { page = page.next() },
-                )
-                Spacer(Modifier.width(8.dp))
-                OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
             }
+            val topBarModifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)
+            CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
+                GlasmioTopBar(
+                    title = page.label,
+                    modifier = topBarModifier,
+                    collapseProgressProvider = { collapseProvider?.invoke() ?: 0f },
+                    navigation = { MusicSourceButton(vm, addLocal, onOpenSources) },
+                    actions = {
+                        AudioPageSwitchButton(
+                            current = page,
+                            onSelect = { page = it },
+                            onLongPress = { page = page.next() },
+                        )
+                        OrbisIconButton(SfSymbol.Settings, "设置", onOpenSettings)
+                    },
+                    navigationStyle = GlasmioToolbarActionStyle.Separated,
+                    actionsStyle = GlasmioToolbarActionStyle.Separated,
+                )
+            }
+        }
     }
 }
 
@@ -210,9 +230,9 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
     val all by vm.sources.collectAsStateWithLifecycle()
     val options = all.filter { it.enabled }
     val selected = options.find { it.id == id }
-    val login by vm.account.signedIn.collectAsStateWithLifecycle()
+    val login by vm.account.signedInIds.collectAsStateWithLifecycle()
     var showAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val target = selected?.takeIf { it.oauth != null || it.qrLogin != null } ?: options.find { it.id == login }
+    val target = selected?.takeIf { it.oauth != null || it.qrLogin != null || it.id in login } ?: options.find { it.id in login }
     if (showAccount && target != null) MusicAccountDialog(target, vm.account) { showAccount = false }
     var expanded by remember { mutableStateOf(false) }
     val choices = listOf("" to "全部音源", LOCAL_MUSIC to "本地音乐") + options.map { it.id to it.name }
@@ -231,7 +251,7 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
             GlasmioMenuItem(name, { close(); vm.select(key) }, systemName = if (id == key) "checkmark" else "music.note", backdrop = backdrop)
         }
         if (target != null) {
-            val label = if (target.id == login) "已登录" else "登录"
+            val label = if (target.id in login) "管理账号" else "登录"
             GlasmioMenuItem("$label · ${target.name}", { close(); showAccount = true },
                 systemName = "person", backdrop = backdrop)
         }

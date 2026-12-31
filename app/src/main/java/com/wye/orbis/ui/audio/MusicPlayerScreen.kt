@@ -325,6 +325,16 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                     },
                     onOpenLyrics = { wake(); lyricsMode = !lyricsMode },
                     onOpenQueue = { wake(); queueOpen = true },
+                    sleepTimerActive = minutes > 0,
+                    onSleepTimer = { wake(); options = "timer" },
+                    onEnqueue = {
+                        val added = queueManager.enqueue(current)
+                        android.widget.Toast.makeText(
+                            context,
+                            if (added) "已加入待播队列末尾" else "已在待播队列中",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     extraEntries = listOf(
                         GlassMenuEntry("歌词来源与时间校准") { moreOpen = false; options = "lyrics" },
                         GlassMenuEntry(if (minutes > 0) "睡眠定时 · 剩余 $minutes 分钟" else "睡眠定时") {
@@ -447,6 +457,9 @@ private fun PlayerMainContent(
     onVolume: (Float) -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
+    sleepTimerActive: Boolean,
+    onSleepTimer: () -> Unit,
+    onEnqueue: () -> Unit,
     extraEntries: List<GlassMenuEntry>,
     onRetry: () -> Unit,
 ) {
@@ -506,14 +519,14 @@ private fun PlayerMainContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (lyricsMode) {
-                AudioCover(track.coverUrl, seedFor(track.id), Modifier.size(56.dp).clickable(onClick = onOpenLyrics), 9.dp)
+                AudioCover(track.coverUrl, seedFor(track.id), Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenLyrics), 12.dp)
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(
                     text = track.title,
                     color = LabelPrimary,
-                    fontSize = if (lyricsMode) 17.sp else 23.sp,
+                    fontSize = if (lyricsMode) 18.sp else 23.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -528,11 +541,18 @@ private fun PlayerMainContent(
                 )
             }
             PlainAudioIcon(
+                systemName = "text.badge.plus",
+                contentDescription = "加入待播队列",
+                onClick = onEnqueue,
+                tint = LabelPrimary,
+                iconSize = 20.dp,
+            )
+            PlainAudioIcon(
                 systemName = if (liked) "heart.fill" else "heart",
                 contentDescription = if (liked) "取消收藏" else "收藏",
                 onClick = onToggleLike,
-                tint = if (liked) SystemBlue else LabelPrimary,
-                iconSize = 20.dp,
+                tint = if (liked) Color(0xFFFF375F) else LabelPrimary,
+                iconSize = 21.dp,
             )
             Box {
                 PlainAudioIcon(
@@ -599,10 +619,33 @@ private fun PlayerMainContent(
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(formatMillisClock(shownPosition), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
-                Text("−" + formatMillisClock((durationMs - shownPosition).coerceAtLeast(0L)), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
+                Text(
+                    formatMillisClock(shownPosition),
+                    color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Start,
+                )
+                val qualityText = when (track.quality.uppercase().trim()) {
+                    "SQ", "FLAC", "LOSSLESS", "无损" -> "无损"
+                    "HI-RES", "HIRES", "HIRES_LOSSLESS" -> "Hi-Res"
+                    "HQ", "320K", "MP3_320" -> "高品质"
+                    else -> track.quality.trim().takeIf { it.isNotEmpty() && it.length <= 6 } ?: "高品质"
+                }
+                Box(
+                    Modifier.border(.8.dp, LabelPrimary.copy(alpha = .28f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(qualityText, color = LabelPrimary.copy(alpha = .86f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+                Text(
+                    "−" + formatMillisClock((durationMs - shownPosition).coerceAtLeast(0L)),
+                    color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.End,
+                )
             }
         }
 
@@ -674,13 +717,40 @@ private fun PlayerMainContent(
             SfIcon(systemName = "speaker.wave.3.fill", contentDescription = null, tint = LabelPrimary.copy(alpha = 0.65f), size = 15.dp)
         }
 
-        // 底部：歌词 + 队列
+        // Coda portraitUtilityBar：左侧输出设备，右侧 睡眠定时 / 队列 / 歌词 图标组
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 14.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            BottomPillButton(symbolName = if (lyricsMode) "square.stack" else "bubble.left", label = if (lyricsMode) "封面" else "歌词", onClick = onOpenLyrics, modifier = Modifier.weight(1f))
-            BottomPillButton(symbolName = "list.bullet", label = "队列", onClick = onOpenQueue, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SfIcon("iphone", "本机输出", tint = LabelPrimary.copy(alpha = .86f), size = 19.dp)
+                Spacer(Modifier.width(7.dp))
+                Text("本机", color = LabelPrimary.copy(alpha = .86f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                ControlIcon(
+                    systemName = "timer",
+                    contentDescription = "睡眠定时",
+                    tint = if (sleepTimerActive) SystemBlue else LabelPrimary,
+                    size = 20.dp,
+                    onClick = onSleepTimer,
+                )
+                ControlIcon(
+                    systemName = "list.bullet",
+                    contentDescription = "队列",
+                    tint = LabelPrimary,
+                    size = 20.dp,
+                    onClick = { wake(); onOpenQueue() },
+                )
+                ControlIcon(
+                    systemName = "quote.bubble",
+                    contentDescription = if (lyricsMode) "显示封面" else "显示歌词",
+                    tint = if (lyricsMode) SystemBlue else LabelPrimary,
+                    size = 21.dp,
+                    onClick = onOpenLyrics,
+                )
+            }
         }
         }
         if (lyricsMode && !showControls) Box(Modifier.matchParentSize().clickable(onClick = wake))

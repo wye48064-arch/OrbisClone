@@ -22,33 +22,56 @@ data class MusicOAuth(val clientId: String, val authorize: String, val token: St
     }
 }
 
-// Browser + authorization code with AppAuth's default PKCE. No cookies, refresh tokens or disk session.
+/**
+ * Browser + authorization code with AppAuth's default PKCE, plus source-provided QR login.
+ * 参考 MeiloX 多平台账号模型：不同音源（不同 source.id）可同时各自保留会话，互不顶号。
+ * No cookies, refresh tokens or disk session. 会话只存内存并按 token 有效期自动过期。
+ */
 class MusicAccount {
-    private class Session(val source: MusicSourceConfig, val bearer: String, val until: Long)
+    private class Session(val source: MusicSourceConfig, val bearer: String, val until: Long, val label: String)
     private val isolated = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+    private val timer = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val sessions = LinkedHashMap<String, Session>()
+    private val expiryJobs = HashMap<String, Job>()
+    private var pending: Pair<MusicSourceConfig, AuthorizationRequest>? = null
+    @Volatile private var scan: MusicSourceConfig? = null
+
+    // 兼容既有单账号读取：active 指向最近登录/使用的账号；完整多账号见 signedInIds / accountNames。
     private val active = MutableStateFlow<String?>(null)
     val signedIn = active.asStateFlow()
     private val name = MutableStateFlow<String?>(null)
     val displayName = name.asStateFlow()
-    private val timer = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var expiry: Job? = null
-    private var scan: MusicSourceConfig? = null
+
+    private val _signedInIds = MutableStateFlow<Set<String>>(emptySet())
+    val signedInIds = _signedInIds.asStateFlow()
+    private val _accountNames = MutableStateFlow<Map<String, String>>(emptyMap())
+    val accountNames = _accountNames.asStateFlow()
+
+    @Synchronized private fun refreshFlows(preferred: String? = active.value) {
+        val next = preferred?.takeIf { sessions.containsKey(it) } ?: sessions.keys.lastOrNull()
+        active.value = next
+        name.value = next?.let { sessions[it]?.label }
+        _signedInIds.value = sessions.keys.toSet()
+        _accountNames.value = sessions.mapValues { it.value.label }
+    }
 
     @Synchronized private fun connect(source: MusicSourceConfig, value: String, ttl: Long, label: String? = null) {
-        expiry?.cancel()
-        val current = Session(source, value, SystemClock.elapsedRealtime() + ttl)
-        session = current
-        name.value = label?.takeIf { it.isNotBlank() } ?: source.name
-        active.value = source.id
-        expiry = timer.launch {
+        expiryJobs.remove(source.id)?.cancel()
+        val current = Session(source, value, SystemClock.elapsedRealtime() + ttl, label?.takeIf { it.isNotBlank() } ?: source.name)
+        sessions[source.id] = current
+        expiryJobs[source.id] = timer.launch {
             delay(ttl)
-            synchronized(this@MusicAccount) { if (session === current) logout() }
+            synchronized(this@MusicAccount) {
+                if (sessions[source.id]?.until == current.until) logout(source.id)
+            }
         }
+        refreshFlows(source.id)
     }
 
     internal suspend fun scan(source: MusicSourceConfig, update: (String?, String) -> Unit) {
         val transport = QrTransport(source.baseUrl, requireNotNull(source.qrLogin))
-        synchronized(this) { check(source.enabled && scan == null && session == null); scan = source }
+        synchronized(this) { check(source.enabled && scan == null); scan = source }
         var ticket: String? = null
         var connected = false
         try {
@@ -83,11 +106,9 @@ class MusicAccount {
             }
         }
     }
-    @Volatile private var session: Session? = null
-    @Volatile private var pending: Pair<MusicSourceConfig, AuthorizationRequest>? = null
 
     @Synchronized fun start(source: MusicSourceConfig, service: AuthorizationService): Intent {
-        check(source.enabled && session == null && scan == null)
+        check(source.enabled && scan?.id != source.id)
         val oauth = requireNotNull(source.oauth)
         oauth.validate(source.baseUrl)
         val config = AuthorizationServiceConfiguration(Uri.parse(oauth.authorize), Uri.parse(oauth.token))
@@ -121,30 +142,48 @@ class MusicAccount {
         }
     }
 
-    @Synchronized fun logout() {
+    /** 退出指定音源账号；sourceId 为 null 时退出当前激活账号。 */
+    @Synchronized fun logout(sourceId: String? = null) {
         pending = null
-        expiry?.cancel()
+        val target = sourceId ?: active.value
+        if (target != null) {
+            sessions.remove(target)
+            expiryJobs.remove(target)?.cancel()
+        }
+        if (sourceId == null || scan?.id == sourceId) scan = null
+        refreshFlows(preferred = if (target == active.value) null else active.value)
+    }
+
+    /** 退出全部音源账号。 */
+    @Synchronized fun logoutAll() {
+        pending = null
         scan = null
-        session = null
-        name.value = null
-        active.value = null
+        expiryJobs.values.forEach { it.cancel() }
+        expiryJobs.clear()
+        sessions.clear()
+        refreshFlows(preferred = null)
     }
 
     @Synchronized fun check(sources: List<MusicSourceConfig>) {
-        val current = session
-        if (current != null && (current.source !in sources || SystemClock.elapsedRealtime() >= current.until)) logout()
+        val now = SystemClock.elapsedRealtime()
+        val invalid = sessions.values.filter { it.source !in sources || now >= it.until }.map { it.source.id }
+        if (invalid.isNotEmpty()) {
+            invalid.forEach { sessions.remove(it); expiryJobs.remove(it)?.cancel() }
+            refreshFlows()
+        }
         if (scan?.let { it !in sources } == true) scan = null
         if (pending?.first?.let { it !in sources } == true) pending = null
     }
 
     @Synchronized fun unauthorized(request: Request) {
-        val current = session ?: return
-        if (request.header("Authorization") == "Bearer " + current.bearer) logout()
+        val header = request.header("Authorization") ?: return
+        val hit = sessions.values.firstOrNull { header == "Bearer " + it.bearer } ?: return
+        logout(hit.source.id)
     }
 
     @Synchronized fun authorizedCall(config: MusicSourceConfig, request: Request): Call? {
-        val auth = session?.takeIf { it.source == config } ?: return null
-        if (SystemClock.elapsedRealtime() >= auth.until) { logout(); return null }
+        val auth = sessions[config.id]?.takeIf { it.source == config } ?: return null
+        if (SystemClock.elapsedRealtime() >= auth.until) { logout(config.id); return null }
         val base = config.baseUrl.toHttpUrl()
         val target = request.url
         if (!target.isHttps || target.host != base.host || target.port != base.port) return null
