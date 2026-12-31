@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -60,14 +61,17 @@ class MainActivitySmokeTest {
         composeRule.waitForIdle()
 
         for (label in listOf("书库", "音库", "影库", "主页")) {
-            val nodes = runCatching { composeRule.onAllNodesWithText(label).fetchSemanticsNodes() }.getOrDefault(emptyList())
-            if (nodes.isNotEmpty()) {
-                runCatching {
-                    composeRule.onAllNodesWithText(label)[0].performClick()
-                }
-            }
-            pumpMain(500)
-            runCatching { composeRule.waitForIdle() }
+            val nodes = composeRule.onAllNodesWithText(label).fetchSemanticsNodes()
+            assertTrue("底栏 Tab「$label」节点必须存在，不能静默跳过", nodes.isNotEmpty())
+            composeRule.onAllNodesWithText(label)[0].performClick()
+            pumpMain(800)
+            composeRule.waitForIdle()
+            assertFalse("切换到「$label」后 MainActivity 不应异常退出", activity.isFinishing)
+            assertEquals(
+                "切换到「$label」不应产生未捕获异常:",
+                emptyList<String>(),
+                uncaughtErrors.map { it.stackTraceToString().take(800) },
+            )
         }
 
         assertFalse("MainActivity 不应异常退出", activity.isFinishing)
