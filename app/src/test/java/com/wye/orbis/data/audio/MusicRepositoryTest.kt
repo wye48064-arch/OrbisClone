@@ -46,6 +46,32 @@ class MusicRepositoryTest {
         }
     }
 
+    @Test fun qrRequiresSameOriginAndAllThreeEndpoints() {
+        val source = """{
+            "name":"测试","version":"1","baseUrl":"https://audio.example",
+            "endpoints":{"search":"/search","playlists":"/list","playUrl":"/play","lyrics":"/lyrics",
+                "startQrLogin":"/start","pollQrLogin":"/poll","cancelQrLogin":"/cancel"}
+        }"""
+        assertEquals("https://audio.example/start", MusicSourceParser.parse(source).getOrThrow().qrLogin!!.start)
+        assertTrue(MusicSourceParser.parse(source.replace("cancelQrLogin", "unknown")).isFailure)
+        for (invalid in listOf("//host.invalid/start", "http://audio.example/start", "https://audio.example:8443/start")) {
+            assertTrue(MusicSourceParser.parse(source.replace("/start", invalid)).isFailure)
+        }
+    }
+
+    @Test fun qrPendingAndExpiredCannotIssueSession() {
+        fun status(input: String) = qrStatus(com.google.gson.JsonParser.parseString(input).asJsonObject)
+        for (state in listOf("pending", "scanned", "expired")) {
+            assertNull(status("""{"state":"$state","authenticated":false,"access_token":"unused"}""").bearer)
+            assertTrue(runCatching { status("""{"state":"$state","authenticated":true}""") }.isFailure)
+        }
+        assertTrue(runCatching { status("""{"state":"authenticated","authenticated":true}""") }.isFailure)
+        val success = status("""{"state":"authenticated","authenticated":true,"token_type":"Bearer",
+            "access_token":"test","expires_in":90,"displayName":"听众"}""")
+        assertEquals(90000L, success.ttl)
+        assertEquals("听众", success.name)
+    }
+
     @Test fun allFailuresAreNotEmptySuccess() = runBlocking {
         val result = aggregateMusicSources<String>(sources) { Result.failure(IllegalStateException("offline")) }
         assertTrue(result.isFailure)

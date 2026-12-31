@@ -59,6 +59,7 @@ object MusicSourceParser {
         MusicSourceConfig(
             id = id,
             name = name,
+            qrLogin = SourceQrEndpoints.parse(ep, baseUrl),
             oauth = obj.getAsJsonObject("oauth")?.let {
                 MusicOAuth(it.reqString("clientId", "客户端 ID"), it.reqString("authorize", "授权地址"),
                     it.reqString("token", "令牌地址")).also { auth -> auth.validate(baseUrl) }

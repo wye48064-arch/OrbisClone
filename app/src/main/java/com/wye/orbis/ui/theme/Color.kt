@@ -1,24 +1,26 @@
 package com.wye.orbis.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 
-val PureBlack = Color(0xFF000000)
+val PureBlack: Color @Composable get() = MaterialTheme.colorScheme.background
 
-val SurfaceElevated = Color(0xFF101012)
+val SurfaceElevated: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
 
-val SurfaceElevatedHigh = Color(0xFF17171A)
+val SurfaceElevatedHigh: Color @Composable get() = MaterialTheme.colorScheme.surfaceContainerHighest
 
-val LabelPrimary = Color(0xFFFFFFFF)
+val LabelPrimary: Color @Composable get() = MaterialTheme.colorScheme.onBackground
 
-val LabelSecondary = Color(0xFF98989F)
+val LabelSecondary: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
-val LabelTertiary = Color(0xFF74747C)
+val LabelTertiary: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(.84f)
 
-val BodyText = Color(0xFFC7C7CC)
+val BodyText: Color @Composable get() = MaterialTheme.colorScheme.onBackground.copy(.84f)
 
-val Separator = Color(0x1AFFFFFF)
+val Separator: Color @Composable get() = MaterialTheme.colorScheme.outline
 
-val HairlineRule = Color(0x38FFFFFF)
+val HairlineRule: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
 
 val GridHairline = Color(0x0FFFFFFF)
 
@@ -26,9 +28,9 @@ val SignalVermilion = Color(0xFFFF4D26)
 
 val AnnotationGold = Color(0xFFE5D3B3)
 
-val SystemBlue = Color(0xFF0A84FF)
+val SystemBlue: Color @Composable get() = MaterialTheme.colorScheme.primary
 
-val HomeGlassBlue = SystemBlue
+val HomeGlassBlue: Color @Composable get() = MaterialTheme.colorScheme.primary
 
 val HomeGlassRim = Color(0x28FFFFFF)
 

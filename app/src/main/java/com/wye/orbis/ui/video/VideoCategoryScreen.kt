@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.scrollEdge
+
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -436,7 +438,9 @@ fun VideoCategoryScreen(
                                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 40.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().scrollEdge {
+                                    if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                                },
                             ) {
                                 itemsIndexed(
                                     items = state.items,

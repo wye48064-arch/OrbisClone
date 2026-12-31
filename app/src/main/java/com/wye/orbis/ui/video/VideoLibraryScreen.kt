@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.scrollEdge
+
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -212,12 +214,16 @@ fun VideoLibraryScreen(
                                 )
                             }
                             else -> {
+                                val edgeState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                                 LazyVerticalGrid(
+                                    state = edgeState,
                                     columns = GridCells.Fixed(3),
                                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 36.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().scrollEdge {
+                                        if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                                    },
                                 ) {
                                     items(
                                         items = state.items,

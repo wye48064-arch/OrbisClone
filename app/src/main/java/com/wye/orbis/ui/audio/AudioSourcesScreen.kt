@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.audio
 
+import com.wye.orbis.ui.components.frostedScroll
+
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import com.wye.orbis.ui.components.OrbisDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
@@ -83,6 +84,12 @@ fun AudioSourcesScreen(
     val app = context.applicationContext as OrbisApplication
     val store = remember { app.container.musicSourceStore }
     val sources by store.sources.collectAsStateWithLifecycle(initialValue = emptyList())
+    val account = app.container.musicRepository.account
+    val signedIn by account.signedIn.collectAsStateWithLifecycle()
+    var selectedAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    sources.find { it.id == selectedAccount && it.enabled }?.let { source ->
+        MusicAccountDialog(source, account) { selectedAccount = null }
+    }
     val scope = rememberCoroutineScope()
     val http = remember {
         OkHttpClient.Builder()
@@ -224,7 +231,7 @@ fun AudioSourcesScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .frostedScroll()
                         .padding(horizontal = 20.dp)
                         .padding(top = 8.dp, bottom = 32.dp),
                 ) {
@@ -252,6 +259,14 @@ fun AudioSourcesScreen(
                                 }
                             },
                         )
+                        if (source.enabled) {
+                            if (source.oauth != null || source.qrLogin != null) {
+                                androidx.compose.material3.TextButton({ selectedAccount = source.id }) {
+                                    Text(if (signedIn == source.id) "已登录 · 管理账号" else "登录 · ${source.name}")
+                                }
+                            } else Text("此音源未提供登录接口", color = LabelSecondary, fontSize = 13.sp,
+                                modifier = Modifier.padding(10.dp))
+                        }
                         Spacer(Modifier.height(10.dp))
                     }
                 }

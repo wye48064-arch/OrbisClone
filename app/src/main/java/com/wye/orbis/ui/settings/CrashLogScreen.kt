@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.settings
 
+import com.wye.orbis.ui.components.frostedScroll
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,7 +74,7 @@ fun CrashLogScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .frostedScroll()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     SelectionContainer {

@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.headerEdge
+
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -141,29 +143,35 @@ fun VideoSearchScreen(
                     ) {
                         Text("没有找到相关内容", color = LabelSecondary, fontSize = 15.sp)
                     }
-                    state.results.isNotEmpty() -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = statusTop + 62.dp,
-                            bottom = 32.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(
-                            items = state.results,
-                            key = { it.sourceKey },
-                        ) { brief ->
-                            PosterCard(
-                                brief = brief,
-                                imageBase = state.imageBase,
-                                onClick = { onOpenDetail(brief) },
-                                modifier = Modifier.fillMaxWidth(),
-                                titleMaxLines = 2,
-                            )
+                    state.results.isNotEmpty() -> {
+                        val edgeState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+                        LazyVerticalGrid(
+                            state = edgeState,
+                            columns = GridCells.Fixed(3),
+                            contentPadding = PaddingValues(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = statusTop + 62.dp,
+                                bottom = 32.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier.fillMaxSize().headerEdge {
+                                if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                            },
+                        ) {
+                            items(
+                                items = state.results,
+                                key = { it.sourceKey },
+                            ) { brief ->
+                                PosterCard(
+                                    brief = brief,
+                                    imageBase = state.imageBase,
+                                    onClick = { onOpenDetail(brief) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    titleMaxLines = 2,
+                                )
+                            }
                         }
                     }
                 }

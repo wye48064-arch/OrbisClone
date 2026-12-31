@@ -179,11 +179,16 @@ class PlaybackQueueManager(
     }
 
     fun cycleRepeatMode() {
-        repeat.value = when (repeat.value) {
+        setRepeatMode(when (repeat.value) {
             Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_ALL
-        }
+        })
+    }
+
+    fun setRepeatMode(mode: Int) {
+        require(mode in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL)
+        repeat.value = mode
         // ExoPlayer sees only one resolved item. Repeat-all must advance through the Orbis queue.
         player.repeatMode = if (repeat.value == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }

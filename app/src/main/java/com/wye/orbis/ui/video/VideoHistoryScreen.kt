@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.scrollEdge
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,7 +71,9 @@ fun VideoHistoryScreen(
                         )
                     }
                 } else {
+                    val edgeState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                     LazyVerticalGrid(
+                        state = edgeState,
                         columns = GridCells.Fixed(2),
                         contentPadding = PaddingValues(
                             start = 16.dp,
@@ -79,7 +83,9 @@ fun VideoHistoryScreen(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                        modifier = Modifier.fillMaxSize().statusBarsPadding().scrollEdge(78.dp) {
+                            if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                        },
                     ) {
                         items(
                             items = progressList.sortedByDescending { it.updatedAt },

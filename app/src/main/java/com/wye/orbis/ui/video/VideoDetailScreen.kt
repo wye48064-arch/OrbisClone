@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.headerEdge
+
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -946,14 +948,15 @@ fun VideoDetailScreen(
     val heroFrac = (heroHeight / screenHeight).coerceIn(0.25f, 0.75f)
     val fadeMidFrac = (heroFrac + 0.14f).coerceAtMost(0.88f)
     val fadeDeepFrac = (heroFrac + 0.30f).coerceAtMost(0.95f)
-    val pageBackground = remember(ambientColor, heroFrac, fadeMidFrac, fadeDeepFrac) {
+    val baseColor = PureBlack
+    val pageBackground = remember(baseColor, ambientColor, heroFrac, fadeMidFrac, fadeDeepFrac) {
         Brush.verticalGradient(
             colorStops = arrayOf(
                 0f to ambientColor,
                 heroFrac to ambientColor,
-                fadeMidFrac to lerp(ambientColor, PureBlack, 0.28f),
-                fadeDeepFrac to lerp(ambientColor, PureBlack, 0.72f),
-                1f to PureBlack,
+                fadeMidFrac to lerp(ambientColor, baseColor, 0.28f),
+                fadeDeepFrac to lerp(ambientColor, baseColor, 0.72f),
+                1f to baseColor,
             ),
         )
     }
@@ -978,7 +981,7 @@ fun VideoDetailScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(scrollState),
+                                .headerEdge { scrollState.value }.verticalScroll(scrollState),
                         ) {
                             DetailHero(
                                 detail = detail,

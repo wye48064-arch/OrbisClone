@@ -78,6 +78,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.glasmio.scaffold)
     implementation("net.openid:appauth:0.11.1")
+    implementation("com.google.zxing:core:3.5.3")
     // 影库：TMDB 接口 / 图片 / 本地存储 / 播放器
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.gson)

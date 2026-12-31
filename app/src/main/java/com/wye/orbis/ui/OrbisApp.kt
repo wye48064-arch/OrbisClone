@@ -76,7 +76,7 @@ import com.wye.orbis.ui.settings.CrashLogScreen
 import com.wye.orbis.ui.settings.SettingsGroup
 import com.wye.orbis.ui.settings.SettingsGroupScreen
 import com.wye.orbis.ui.settings.SettingsScreen
-import com.wye.orbis.ui.theme.PureBlack
+import com.wye.orbis.ui.theme.*
 import com.wye.orbis.ui.video.VideoCategoryScreen
 import com.wye.orbis.ui.video.VideoDetailScreen
 import com.wye.orbis.ui.video.VideoHistoryScreen
@@ -143,7 +143,8 @@ fun OrbisApp() {
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    var selectedTab by rememberSaveable { mutableStateOf(OrbisTab.Home) }
+    val appearance = LocalAppearance.current
+    var selectedTab by rememberSaveable { mutableStateOf(OrbisTab.entries.getOrNull(appearance.start) ?: OrbisTab.Home) }
     val currentTab = selectedTab.takeIf { currentRoute == OrbisTab.Home.route }
     val showBottomBar = backStackEntry == null || currentTab != null
     val visitedTabs = remember { mutableStateListOf<OrbisTab>().apply { add(selectedTab) } }
@@ -154,13 +155,13 @@ fun OrbisApp() {
     val backdropRegistry = remember { OrbisPageBackdropRegistry() }
 
     // Retained pages may pause after the next tab resumes. Only the visible route owns the system icons.
-    var darkHome by rememberSaveable { mutableStateOf(true) }
+    val darkHome = LocalDark.current
     val windowView = androidx.compose.ui.platform.LocalView.current
     LaunchedEffect(currentRoute, currentTab, darkHome, windowView) {
         if (currentRoute != Routes.VIDEO_PLAYER) {
             val window = (uiContext as? android.app.Activity)?.window ?: return@LaunchedEffect
             androidx.core.view.WindowCompat.getInsetsController(window, windowView)
-                .isAppearanceLightStatusBars = currentTab == OrbisTab.Home && !darkHome
+                .isAppearanceLightStatusBars = !darkHome && currentTab != OrbisTab.Video && currentRoute != Routes.AUDIO_PLAYER && currentRoute != Routes.VIDEO_DETAIL && currentRoute?.startsWith("reader/") != true
         }
     }
     val barLink = rememberOrbisBarScrollLink()
@@ -169,10 +170,10 @@ fun OrbisApp() {
     val miniPlayback = app.container.currentMusicPlayback()
     val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null
     val compact = animateFloatAsState(
-        targetValue = if (showBottomBar && barLink.compact) 1f else 0f,
+        targetValue = if (showBottomBar && appearance.compactBar && barLink.compact) 1f else 0f,
         animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
     )
-    val hint = animateFloatAsState(if (showBottomBar && !hasTrack && barLink.compact) 1f else 0f, label = "navigationHint")
+    val hint = animateFloatAsState(if (showBottomBar && !hasTrack && appearance.compactBar && barLink.compact) 1f else 0f, label = "navigationHint")
 
     Box(Modifier.fillMaxSize().background(PureBlack)) {
     CompositionLocalProvider(LocalOrbisBackdropRegistry provides backdropRegistry) {
@@ -255,10 +256,8 @@ fun OrbisApp() {
                                     ) {
                                         when (tab) {
                                             OrbisTab.Home -> HomeScreen(
-                                                onAppearance = { darkHome = it },
                                                 onTab = { selectTab(it) },
                                                 onRead = { navController.navigate("reader/$it") },
-                                                onPlay = ::handlePlay,
                                                 onMusic = { navController.navigate(Routes.AUDIO_PLAYER) },
                                                 onDetail = { navController.navigate(Routes.videoDetail(it)) },
                                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
@@ -278,7 +277,7 @@ fun OrbisApp() {
                                                 onOpenList = { kind -> navController.navigate(Routes.audioList(kind)) },
                                                 onOpenPlayer = { navController.navigate(Routes.AUDIO_PLAYER) { launchSingleTop = true } },
                                             )
-                                            OrbisTab.Video -> VideoScreen(
+                                            OrbisTab.Video -> OrbisPalette(true) { VideoScreen(
                                                 barLink = barLink,
                                                 onOpenDetail = { brief ->
                                                     navController.navigate(Routes.videoDetail(brief))
@@ -294,7 +293,7 @@ fun OrbisApp() {
                                                 onOpenHistory = { navController.navigate(Routes.VIDEO_HISTORY) },
                                                 onOpenFavorites = { navController.navigate(Routes.VIDEO_FAVORITES) },
                                                 onPlay = { request -> handlePlay(request) },
-                                            )
+                                            ) }
                                         }
                                     }
                                 }
@@ -305,7 +304,7 @@ fun OrbisApp() {
                 BackHandler(enabled = selectedTab != OrbisTab.Home) { selectTab(OrbisTab.Home) }
             }
             composable("reader/{id}") { entry ->
-                ReaderScreen(entry.arguments?.getString("id").orEmpty()) { navController.popBackStack() }
+                OrbisPalette(true) { ReaderScreen(entry.arguments?.getString("id").orEmpty()) { navController.popBackStack() } }
             }
 
             composable(Routes.SEARCH) {
@@ -335,6 +334,7 @@ fun OrbisApp() {
                 val group = SettingsGroup.entries.firstOrNull { it.id == groupId } ?: SettingsGroup.Appearance
                 SettingsGroupScreen(
                     group = group,
+                    onOpenAudioSources = { navController.navigate(Routes.AUDIO_SOURCES) },
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -355,7 +355,7 @@ fun OrbisApp() {
                     },
                 ),
             ) {
-                VideoDetailScreen(
+                OrbisPalette(true) { VideoDetailScreen(
                     onBack = { navController.popBackStack() },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onOpenDetail = { brief ->
@@ -365,7 +365,7 @@ fun OrbisApp() {
                     },
                     onPlay = { request -> handlePlay(request) },
                     onOpenSources = { navController.navigate(Routes.VIDEO_SOURCES) },
-                )
+                ) }
             }
             composable(
                 route = Routes.VIDEO_CATEGORY,
@@ -437,7 +437,7 @@ fun OrbisApp() {
                 VideoSettingsScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.VIDEO_PLAYER) {
-                VideoPlayerScreen(onBack = { navController.popBackStack() })
+                OrbisPalette(true) { VideoPlayerScreen(onBack = { navController.popBackStack() }) }
             }
 
             // 音库子页面：音源管理 / 专辑歌单详情 / 最近下载收藏 / 全屏播放页
@@ -497,22 +497,23 @@ fun OrbisApp() {
                     ) { fullHeight -> fullHeight }
                 },
             ) {
-                MusicPlayerScreen(
+                OrbisPalette(true) { MusicPlayerScreen(
                     onDismiss = { navController.popBackStack() },
                     onCollection = { kind, id -> navController.navigate(Routes.audioCollection(kind, id)) },
-                )
+                ) }
             }
         }
     }
 
     // ---- 根层悬浮层：底栏只组合一次，不再挂在各 Tab 页面里随切页重建/重新采样 ----
     if (showBottomBar && currentTab != null && currentTab != OrbisTab.Home) {
+        val base = if (currentTab == OrbisTab.Video) androidx.compose.ui.graphics.Color.Black else PureBlack
         androidx.compose.foundation.layout.Spacer(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (hasTrack) 188.dp else 116.dp)
                 .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
                     androidx.compose.ui.graphics.Color.Transparent,
-                    androidx.compose.ui.graphics.Color.Black.copy(.70f),
-                    androidx.compose.ui.graphics.Color.Black.copy(.94f)
+                    base.copy(.70f),
+                    base.copy(.94f)
                 )))
         )
     }

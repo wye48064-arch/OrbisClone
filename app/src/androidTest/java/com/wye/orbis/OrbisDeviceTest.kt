@@ -133,10 +133,17 @@ class OrbisDeviceTest {
             capture("landscape")
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             eventually("Portrait on back") { context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
-            SystemClock.sleep(600)
+            eventually("Portrait toolbar ready") {
+                val root = ui.rootInActiveWindow ?: return@eventually false
+                val bounds = Rect().also { root.getBoundsInScreen(it) }
+                bounds.height() > bounds.width() && node("退出全屏") == null && node("全屏") != null
+            }
+            ui.waitForIdle(350, 2500)
+            capture("portrait-return")
             click("全屏")
             eventually("Landscape again") { context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-            SystemClock.sleep(700)
+            eventually("Landscape toolbar ready") { node("退出全屏") != null }
+            ui.waitForIdle(350, 2500)
             click("退出全屏")
             eventually("Exit fullscreen") { context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
             SystemClock.sleep(650)
@@ -208,6 +215,14 @@ class OrbisDeviceTest {
         }
     }
 
+    private fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int) {
+        val screen = context.resources.displayMetrics
+        fun point(x: Int, y: Int) = "${screen.widthPixels * x / 100} ${screen.heightPixels * y / 100}"
+        val cmd = "input swipe ${point(fromX, fromY)} ${point(toX, toY)} 340"
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(cmd)).use { it.readBytes() }
+        SystemClock.sleep(780)
+    }
+
     @Test
     fun homeShelvesAndFavorites() {
         val library = BookLibrary(context)
@@ -231,24 +246,33 @@ class OrbisDeviceTest {
                 capture("home-orbit")
                 click("上一项")
                 eventually("Previous edition") { node("36%") != null }
+                click("上一项")
+                eventually("Wrap to last") { node("3 / 3") != null }
+                click("下一项")
+                eventually("Wrap to first") { node("36%") != null }
                 click("收藏书籍")
                 eventually("Favorite saved") { library.prefs.getStringSet("favorites", null)?.contains(book.id) == true }
                 click("收藏")
                 eventually("Favorite is visible") { node("取消收藏") != null && node("山间手记") != null }
                 click("在读")
                 eventually("Reading progress") { node("36%") != null }
-                click("切换区域")
-                click("音区")
+                swipe(50, 59, 50, 23)
+                eventually("One book retained") { node("36%") != null }
+                swipe(82, 46, 18, 46)
                 eventually("Music shelf") { node("在听") != null }
                 SystemClock.sleep(600)
+                swipe(50, 60, 50, 25)
+                swipe(50, 25, 50, 60)
+                assertNotNull(node("在听"))
                 capture("home-music")
+                swipe(18, 46, 82, 46)
+                eventually("Reading filter restored") { node("36%") != null }
                 click("切换区域")
                 click("影区")
                 eventually("Cinema shelf") { node("已看完") != null }
                 SystemClock.sleep(600)
                 capture("home-video")
-                click("切换区域")
-                click("书区")
+                swipe(82, 46, 18, 46)
                 eventually("Return to reading") { node("36%") != null }
                 click("继续阅读")
                 eventually("Reader opened") { node("目录") != null }
@@ -258,6 +282,28 @@ class OrbisDeviceTest {
             val stars = library.prefs.getStringSet("favorites", null).orEmpty() - book.id
             library.prefs.edit().putStringSet("favorites", stars).remove("read:" + book.id)
                 .remove("progress:" + book.id).remove("offset:" + book.id).remove("chapter:" + book.id).apply()
+        }
+    }
+
+    @Test
+    fun progressGoesToDetailsEvenIfSourceWasRemoved() {
+        val container = (context.applicationContext as OrbisApplication).container
+        val title = "离线影片入口测试"
+        val history = WatchProgress("movie", 0, title, null, null, 1, 1, title, 5000, 100000,
+            System.currentTimeMillis(), sourceId = "missing-orbis-test-source", vodId = "42",
+            identityKey = "title:movie:离线影片入口测试:2026")
+        kotlinx.coroutines.runBlocking { container.videoLibraryStore.saveProgress(history) }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            eventually("Home ready") { node("书区") != null }
+            swipe(18, 46, 82, 46)
+            eventually("Watch history visible") { node(title) != null }
+            val old = container.pendingPlayback
+            click("影片详情")
+            eventually("Detail page") { node("返回") != null && node("更多") != null }
+            assertSame(old, container.pendingPlayback)
+            capture("history-detail")
+            click("返回")
+            eventually("Still on film shelf") { node(title) != null }
         }
     }
 

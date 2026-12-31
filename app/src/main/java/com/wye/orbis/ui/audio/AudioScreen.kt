@@ -192,24 +192,14 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
     val options = all.filter { it.enabled }
     val selected = options.find { it.id == id }
     val login by vm.account.signedIn.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val provider = remember { lazy { net.openid.appauth.AuthorizationService(context) } }
-    DisposableEffect(Unit) { onDispose { if (provider.isInitialized()) provider.value.dispose() } }
-    LaunchedEffect(login) {
-        while (login != null) {
-            kotlinx.coroutines.delay(30000)
-            vm.account.check(vm.sources.value)
-        }
-    }
-    fun toast(label: String) = android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show()
-    val auth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        vm.account.finish(it.data, provider.value) { ok -> toast(if (ok) "已登录" else "授权未完成") }
-    }
+    var showAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val target = selected?.takeIf { it.oauth != null || it.qrLogin != null } ?: options.find { it.id == login }
+    if (showAccount && target != null) MusicAccountDialog(target, vm.account) { showAccount = false }
     var expanded by remember { mutableStateOf(false) }
     val choices = listOf("" to "全部音源", LOCAL_MUSIC to "本地音乐") + options.map { it.id to it.name }
     val title = choices.find { it.first == id }?.second ?: "全部音源"
     GlasmioMenu(expanded = expanded, onExpandedChange = { expanded = it },
-        itemCount = choices.size + 2 + (if (login != null || selected?.oauth != null) 1 else 0),
+        itemCount = choices.size + 2 + (if (target != null) 1 else 0),
         anchor = { open ->
             GlasmioButton(onClick = open) {
                 Text(title, Modifier.widthIn(max = 130.dp), color = LabelPrimary, fontSize = 15.sp,
@@ -221,14 +211,10 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
         choices.forEach { (key, name) ->
             GlasmioMenuItem(name, { close(); vm.select(key) }, systemName = if (id == key) "checkmark" else "music.note", backdrop = backdrop)
         }
-        if (login != null) {
-            GlasmioMenuItem("退出登录 · " + options.find { it.id == login }?.name.orEmpty(),
-                { close(); vm.account.logout() }, systemName = "person", backdrop = backdrop)
-        } else if (selected?.oauth != null) {
-            GlasmioMenuItem("登录 · " + android.net.Uri.parse(selected.baseUrl).host, {
-                close()
-                runCatching { auth.launch(vm.account.start(selected, provider.value)) }.onFailure { toast("无法打开授权页面") }
-            }, systemName = "person", backdrop = backdrop)
+        if (target != null) {
+            val label = if (target.id == login) "已登录" else "登录"
+            GlasmioMenuItem("$label · ${target.name}", { close(); showAccount = true },
+                systemName = "person", backdrop = backdrop)
         }
         GlasmioMenuItem("添加本地音乐", { close(); addLocal() }, systemName = "plus", backdrop = backdrop)
         GlasmioMenuItem("管理音源", { close(); manage() }, systemName = "gearshape", backdrop = backdrop)

@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.headerEdge
+
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -139,7 +141,9 @@ fun VideoSourcesScreen(
         modifier = Modifier.fillMaxSize().background(PureBlack),
         sampledContent = {
             Box(Modifier.fillMaxSize().background(PureBlack)) {
+                val edgeState = androidx.compose.foundation.lazy.rememberLazyListState()
                 LazyColumn(
+                    state = edgeState,
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
@@ -147,7 +151,9 @@ fun VideoSourcesScreen(
                         bottom = 40.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().headerEdge {
+                        if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                    },
                 ) {
                     item(key = "intro") {
                         SourceIntroCard()

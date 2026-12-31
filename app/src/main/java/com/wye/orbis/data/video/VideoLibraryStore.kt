@@ -77,6 +77,10 @@ class VideoLibraryStore(private val context: Context) {
             .getOrNull().orEmpty()
     }
 
+    suspend fun clearSearches() {
+        context.videoLibraryDataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
+    }
+
     suspend fun addRecentSearch(term: String) {
         val q = term.trim()
         if (q.isEmpty()) return

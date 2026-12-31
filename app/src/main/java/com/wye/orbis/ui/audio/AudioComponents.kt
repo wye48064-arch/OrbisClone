@@ -515,10 +515,12 @@ fun AudioMiniPlayer(
     val current = track ?: return
 
     val shape = CircleShape
+    val dark = com.wye.orbis.ui.theme.LocalDark.current
+    val fill = if (dark) listOf(Color(0xFA3B3B40), Color(0xF919191D)) else listOf(Color(0xFAFFFFFF), Color(0xF9E5EAF3))
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(46.dp).clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0xFA3B3B40), Color(0xF919191D))))
-            .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.36f), Color.White.copy(.13f))), shape)
+            .background(Brush.verticalGradient(fill))
+            .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.56f), LabelPrimary.copy(.13f))), shape)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -582,12 +584,13 @@ fun AudioMiniPlayer(
                 kotlinx.coroutines.delay(700)
             }
         }
+        val progressColor = SystemBlue
         Box(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .height(2.dp)
-                .drawBehind { drawRect(SystemBlue, size = size.copy(width = size.width * progress.value)) },
+                .drawBehind { drawRect(progressColor, size = size.copy(width = size.width * progress.value)) },
         )
     }
 }

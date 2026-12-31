@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.headerEdge
+
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -106,7 +108,9 @@ fun VideoFavoritesScreen(
                         Text("在影视详情页点爱心即可收藏", color = LabelSecondary.copy(alpha = 0.75f), fontSize = 13.sp)
                     }
                 } else {
+                    val edgeState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                     LazyVerticalGrid(
+                        state = edgeState,
                         columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(
                             start = 14.dp,
@@ -116,7 +120,9 @@ fun VideoFavoritesScreen(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().headerEdge {
+                            if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                        },
                     ) {
                         items(
                             items = state.favorites,

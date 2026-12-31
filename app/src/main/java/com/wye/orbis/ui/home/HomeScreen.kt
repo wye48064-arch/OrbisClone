@@ -2,12 +2,11 @@ package com.wye.orbis.ui.home
 
 import androidx.compose.material3.*
 import androidx.compose.ui.draw.drawWithCache
-import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.CircleShape
@@ -42,7 +41,6 @@ import com.wye.orbis.data.video.*
 import com.wye.orbis.ui.components.*
 import com.wye.orbis.ui.navigation.OrbisTab
 import com.wye.orbis.ui.theme.*
-import com.wye.orbis.ui.video.watchProgressPlaybackRequest
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import kotlinx.coroutines.launch
@@ -79,10 +77,8 @@ private data class Edition(
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit,
-    onAppearance: (Boolean) -> Unit,
     onTab: (OrbisTab) -> Unit,
     onRead: (String) -> Unit,
-    onPlay: (PlaybackRequest) -> Unit,
     onMusic: () -> Unit,
     onDetail: (VideoBrief) -> Unit,
 ) {
@@ -168,28 +164,45 @@ fun HomeScreen(
                 Edition(movie.key, movie.title,
                     if (filter == 2) "已看完" else if (minutes > 0) "已看 $minutes 分钟" else "已看 ${movie.positionMs / 1000} 秒",
                     imageUrl(settings.imageBase, "w500", movie.posterPath ?: movie.backdropPath),
-                    if (filter == 2) "重新播放" else "继续观看",
+                    "影片详情",
                     if (movie.durationMs > 0) (movie.positionMs.toFloat() / movie.durationMs).coerceIn(0f, 1f) else null
-                ) { onPlay(watchProgressPlaybackRequest(movie).copy(fromStart = filter == 2)) }
+                ) { onDetail(VideoBrief(
+                    mediaType = MediaType.from(movie.mediaType) ?: MediaType.Movie,
+                    tmdbId = movie.tmdbId, title = movie.title, posterPath = movie.posterPath,
+                    backdropPath = movie.backdropPath, year = movie.year.orEmpty(), score = null, overview = "",
+                    sourceId = movie.sourceId.orEmpty().ifBlank { VideoSourceIds.TMDB },
+                    vodId = movie.vodId.orEmpty()
+                )) }
             }
         }
     }
     val mode = remember { context.getSharedPreferences("appearance", 0) }
-    var theme by remember { mutableIntStateOf(mode.getInt("home", 0)) }
-    val dark = if (theme == 0) isSystemInDarkTheme() else theme == 2
-    LaunchedEffect(dark) { onAppearance(dark) }
+    val appearance = LocalAppearance.current
+    val theme = appearance.mode
+    val dark = LocalDark.current
     val palette = remember(dark, androidx.compose.ui.platform.LocalConfiguration.current) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }
     val ink = if (dark) Color.White else Color(0xFF111216)
     val canvas = if (dark) Color(0xFF030509) else lerp(Color.White, palette.primaryContainer, .28f)
-    val tint = lerp(shown.color, palette.primary, .48f)
+    val tint = if (appearance.monet) SystemBlue else lerp(shown.color, palette.primary, .48f)
     var expanded by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(expanded) { expanded = false }
-    GlasmioTheme(isDark = dark, colorScheme = palette) {
-      MaterialTheme(colorScheme = palette) {
-       OrbisGlassPage(background = canvas) {
-        Box(Modifier.fillMaxSize().drawWithCache {
+    OrbisGlassPage(background = canvas) {
+        Box(Modifier.fillMaxSize().pointerInput(expanded) {
+            if (!expanded) {
+                var dx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dx = 0f },
+                    onDragEnd = {
+                        if (abs(dx) > minOf(size.width * .17f, 68.dp.toPx())) {
+                            val step = if (dx < 0) 1 else -1
+                            selected = Shelf.entries[Math.floorMod(selected.ordinal + step, Shelf.entries.size)]
+                        }
+                    },
+                ) { change, distance -> change.consume(); dx += distance }
+            }
+        }.drawWithCache {
             val brush = Brush.radialGradient(listOf(lerp(canvas, tint, if (dark) .20f else .24f), canvas),
                 center = Offset(size.width / 2f, size.height / 2f), radius = size.maxDimension.coerceAtLeast(1f) * .62f)
             onDrawBehind { drawRect(brush) }
@@ -232,7 +245,6 @@ fun HomeScreen(
                         listOf("跟随系统", "浅色", "深夜").forEachIndexed { index, label ->
                             GlasmioMenuItem(label, {
                                 close()
-                                theme = index
                                 mode.edit().putInt("home", index).apply()
                             }, systemName = if (theme == index) "checkmark" else listOf("gearshape","sun.max","moon")[index],
                                 backdrop = backdrop)
@@ -255,7 +267,7 @@ fun HomeScreen(
                                 }
                             }
                             .padding(horizontal = 16.dp, vertical = 9.dp),
-                            color = if (active) (if (dark) Color(0xFF76B8FF) else Color(0xFF0063CF)) else ink.copy(.72f),
+                            color = if (active) (if (appearance.monet) lerp(SystemBlue, ink, if (dark) .28f else .38f) else if (dark) Color(0xFF76B8FF) else Color(0xFF0063CF)) else ink.copy(.72f),
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
                     }
                 }
@@ -277,8 +289,6 @@ fun HomeScreen(
                 }
             }
         }
-       }
-      }
     }
 }
 
@@ -339,23 +349,26 @@ private fun ArchiveOrbit(
     toggleStar: (String) -> Unit,
     openLibrary: () -> Unit,
 ) {
-    val pager = rememberPagerState { items.size.coerceAtLeast(1) }
-    val scope = rememberCoroutineScope()
+    // Keep physical pages independent of the data count, even for an empty or single-item shelf.
+    val center = 100_000
+    val count = items.size.coerceAtLeast(1)
+    fun itemIndex(page: Int) = Math.floorMod(page - center, count)
     val slots = rememberSaveable { IntArray(Shelf.entries.size * 3) }
-    LaunchedEffect(shelf, filter, items.isEmpty()) {
-        if (items.isEmpty()) return@LaunchedEffect
-        val slot = shelf.ordinal * 3 + filter
-        pager.scrollToPage(slots[slot].coerceIn(0, pager.pageCount - 1))
-        snapshotFlow { pager.settledPage }.collect { slots[slot] = it }
+    val slot = shelf.ordinal * 3 + filter
+    val pager = key(slot) { rememberPagerState(initialPage = center + slots[slot]) { 2 * center + 1 } }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pager, items.size) {
+        snapshotFlow { pager.settledPage }.collect { page ->
+            if (items.isNotEmpty()) slots[slot] = itemIndex(page)
+            if (page < 1000 || page > 2 * center - 1000) pager.scrollToPage(center + itemIndex(page))
+        }
     }
     val enter = remember { Animatable(0f) }
-    val dragOffset = remember { Animatable(0f) }
     LaunchedEffect(shelf, filter) {
-        dragOffset.snapTo(0f)
         enter.snapTo(0f)
         enter.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 320f))
     }
-    val index = pager.currentPage.coerceIn(0, items.lastIndex.coerceAtLeast(0))
+    val index = itemIndex(pager.currentPage)
     val current = items.getOrNull(index)
     val emptyTitle = when {
         shelf.filters[filter] == "收藏" -> "还没有收藏"
@@ -383,96 +396,28 @@ private fun ArchiveOrbit(
                 val pageHeight = minOf(maxHeight * 0.72f, maxWidth * (if (shelf == Shelf.Music) 0.65f else 0.84f), 410.dp)
                 val edge = (maxHeight - pageHeight) / 2
                 val pageHeightPx = with(LocalDensity.current) { pageHeight.toPx() }
-                val coverHeight = if (items.isEmpty()) pageHeight * 0.81f else pageHeight
-
-                val dragModifier = if (items.size <= 1 && !paused) {
-                    Modifier.pointerInput(shelf, filter, items.size, pageHeightPx) {
-                        var startOffset = 0f
-                        var totalDrag = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                startOffset = dragOffset.value
-                                totalDrag = 0f
-                            },
-                            onDragEnd = {
-                                scope.launch {
-                                    dragOffset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 320f))
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    dragOffset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 320f))
-                                }
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDrag += dragAmount
-                                val next = (startOffset - totalDrag / pageHeightPx).coerceIn(-1f, 1f)
-                                scope.launch { dragOffset.snapTo(next) }
-                            },
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-
-                Box(Modifier.fillMaxSize().then(dragModifier)) {
-                    if (items.size <= 1) {
-                        val ghostItem = items.getOrNull(0)
-                        for (slot in listOf(-1f, 1f)) {
-                            Box(
-                                Modifier.fillMaxSize().graphicsLayer {
-                                    val scroll = dragOffset.value
-                                    val arcOffset = scroll - slot
-                                    val yOffset = slot - scroll + arcOffset * ORBIT_Y_COMPENSATION
-                                    applyOrbitTransform(
-                                        arcOffset = arcOffset,
-                                        yOffset = yOffset,
-                                        travel = wave.value,
-                                        enter = enter.value,
-                                        pageHeightPx = pageHeightPx,
-                                        ghostAlpha = 0.35f * (0.4f + enter.value * 0.6f),
-                                    )
-                                },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                ShelfCover(
-                                    shelf = shelf,
-                                    item = ghostItem,
-                                    height = coverHeight,
-                                    arcProvider = {
-                                        (dragOffset.value - slot + wave.value * 0.65f).coerceIn(-1f, 1f)
-                                    },
-                                    interactive = false,
-                                    open = {},
-                                )
-                            }
-                        }
-                    }
+                Box(Modifier.fillMaxSize()) {
                     VerticalPager(
                         state = pager,
                         contentPadding = PaddingValues(vertical = edge),
                         pageSpacing = 8.dp,
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize(),
-                        key = { "${shelf.name}:$it:${items.getOrNull(it)?.id ?: "empty"}" },
-                        userScrollEnabled = items.size > 1 && !paused,
+                        key = { it },
+                        overscrollEffect = null,
+                        userScrollEnabled = !paused,
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pager,
-                            pagerSnapDistance = PagerSnapDistance.atMost(pager.pageCount.coerceAtLeast(1)),
-                            snapAnimationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+                            pagerSnapDistance = PagerSnapDistance.atMost(6),
+                            snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 320f),
                         ),
                     ) { page ->
-                        val item = items.getOrNull(page)
-                        Box(Modifier.fillMaxSize().graphicsLayer {
-                            val offset = if (items.size > 1) {
-                                ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                            } else {
-                                dragOffset.value
-                            }
+                        val item = items.getOrNull(itemIndex(page))
+                        Box(Modifier.fillMaxSize().zIndex(if (page == pager.currentPage) 1f else 0f).graphicsLayer {
+                            val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
                             applyOrbitTransform(
                                 arcOffset = offset,
-                                yOffset = if (items.size > 1) offset * ORBIT_Y_COMPENSATION else -offset * ORBIT_STACK_SCALE,
+                                yOffset = offset * ORBIT_Y_COMPENSATION,
                                 travel = wave.value,
                                 enter = enter.value,
                                 pageHeightPx = pageHeightPx,
@@ -484,17 +429,13 @@ private fun ArchiveOrbit(
                                 item = item,
                                 height = itemHeight,
                                 arcProvider = {
-                                    val offset = if (items.size > 1) {
-                                        ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                                    } else {
-                                        dragOffset.value
-                                    }
+                                    val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
                                     (offset + wave.value * 0.65f).coerceIn(-1f, 1f)
                                 },
                                 interactive = true,
                                 open = {
                                     if (abs(wave.value) > .02f || pager.isScrollInProgress) return@ShelfCover
-                                    if (page == index) (item?.open ?: openLibrary)()
+                                    if (page == pager.currentPage) (item?.open ?: openLibrary)()
                                     else scope.launch { pager.animateScrollToPage(page) }
                                 },
                             )
@@ -538,7 +479,7 @@ private fun ArchiveOrbit(
                     if (items.size > 1) {
                         Text("${index+1} / ${items.size}", color = ink.copy(.68f), fontSize = 12.sp)
                         for (delta in listOf(-1, 1)) {
-                            val target = (index + delta + items.size) % items.size
+                            val target = pager.currentPage + delta
                             GlasmioIconButton(
                                 onClick = { scope.launch { pager.animateScrollToPage(target) } },
                                 modifier = Modifier.size(40.dp),
@@ -571,7 +512,6 @@ private fun GraphicsLayerScope.applyOrbitTransform(
     travel: Float,
     enter: Float,
     pageHeightPx: Float,
-    ghostAlpha: Float? = null,
 ) {
     val arc = (arcOffset + travel * 0.65f).coerceIn(-1f, 1f)
     val distance = abs(arc)
@@ -585,7 +525,7 @@ private fun GraphicsLayerScope.applyOrbitTransform(
     scaleX = scale
     scaleY = scale
     val baseAlpha = 1f - distance * 0.55f
-    alpha = ghostAlpha ?: (0.4f + (baseAlpha - 0.4f) * entrance)
+    alpha = (0.4f + (baseAlpha - 0.4f) * entrance)
 }
 
 @Composable
@@ -597,6 +537,7 @@ private fun ShelfCover(
     interactive: Boolean = true,
     open: () -> Unit = {},
 ) {
+    val accent = SystemBlue
     val music = shelf == Shelf.Music
     val width = if (music) height else height * 0.71f
     val shape = RoundedCornerShape(if (music) 6.dp else 10.dp)
@@ -625,8 +566,8 @@ private fun ShelfCover(
                 drawCircle(Brush.sweepGradient(listOf(Color.Black, Color(0xFF54585E), Color.Black,
                     Color(0xFF09090A), Color(0xFF494C52), Color.Black)), r)
                 for (i in 12..40) drawCircle(Color.White.copy(alpha = 0.12f), i * r / 41, style = Stroke(1f))
-                drawCircle(SystemBlue, r * 0.28f)
-                drawCircle(PureBlack, r * 0.05f)
+                drawCircle(accent, r * 0.28f)
+                drawCircle(Color.Black, r * 0.05f)
             }
         }
 

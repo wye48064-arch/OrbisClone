@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.books
 
+import com.wye.orbis.ui.components.scrollEdge
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -177,7 +179,9 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 180.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.weight(1f).nestedScroll(barLink),
+                    modifier = Modifier.weight(1f).nestedScroll(barLink).scrollEdge {
+                        if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                    },
                 ) {
                     if (!favorites && !history && group.isBlank() && recent != null) item(span = { GridItemSpan(maxLineSpan) }) {
                         val chapter = recent.chapters.getOrNull(prefs.getInt("chapter:" + recent.id, 0)).orEmpty()

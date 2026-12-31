@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.audio
 
+import com.wye.orbis.ui.components.scrollEdge
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -119,8 +121,12 @@ fun AudioCollectionScreen(
         } else {
             val data = collection!!
             val tracks = data.tracks
+            val edgeState = androidx.compose.foundation.lazy.rememberLazyListState()
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = edgeState,
+                modifier = Modifier.fillMaxSize().scrollEdge {
+                    if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                },
                 contentPadding = PaddingValues(bottom = 140.dp),
             ) {
                 item(key = "hero") {
@@ -237,7 +243,7 @@ private fun CollectionHero(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (data.subtitle.isNotBlank()) {
+        if (data.subtitle.isNotBlank() && data.subtitle != "${data.trackCount} 首") {
             Text(
                 text = data.subtitle,
                 color = LabelSecondary,
@@ -266,8 +272,10 @@ private fun CollectionHero(
                 modifier = Modifier.padding(top = 10.dp),
             )
         }
-        Spacer(Modifier.height(12.dp))
-        AudioStarRating(rating = data.rating, starSize = 14.dp, showValue = true)
+        if (data.rating > 0) {
+            Spacer(Modifier.height(12.dp))
+            AudioStarRating(rating = data.rating, starSize = 14.dp, showValue = true)
+        }
         Spacer(Modifier.height(16.dp))
         Row(
             modifier = Modifier
@@ -277,9 +285,9 @@ private fun CollectionHero(
                 .padding(horizontal = 28.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SfIcon(systemName = "play.fill", contentDescription = null, tint = LabelPrimary, size = 15.dp)
+            SfIcon(systemName = "play.fill", contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, size = 15.dp)
             Spacer(Modifier.width(8.dp))
-            Text("播放", color = LabelPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("播放", color = androidx.compose.ui.graphics.Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +18,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Brush
+import com.wye.orbis.ui.components.scrollEdge
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wye.orbis.OrbisApplication
-import com.wye.orbis.data.audio.MusicChartEntry
 import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicTrack
 
@@ -59,12 +63,11 @@ import com.wye.orbis.ui.components.liquid.orbisBarScroll
 import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
-import com.wye.orbis.ui.theme.PureBlack
 import com.wye.orbis.ui.theme.Separator
 import com.wye.orbis.ui.theme.SurfaceElevated
 import com.wye.orbis.ui.theme.SystemBlue
 import io.github.neoruaa.glasmio.icons.SfIcon
-import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 @Composable
 private fun AudioScrollColumn(
@@ -139,37 +142,44 @@ fun RecommendedPage(
             }
         }
 
-        // 歌单横滑
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            AudioSectionHeader(
-                title = "专辑与歌单",
-                modifier = Modifier.padding(bottom = 0.dp),
-            )
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            itemsIndexed(home.playlists, key = { _, item -> item.id }) { _, playlist ->
-                AudioPlaylistCard(
-                    playlist = playlist,
-                    onClick = { onOpenCollection("playlist", playlist.id) },
-                    modifier = Modifier.width(202.dp),
-                )
+        val featured = home.playlists.take(7)
+        if (featured.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+            val width = minOf(370.dp, maxWidth - if (featured.size > 1) 60.dp else 40.dp)
+            val row = rememberLazyListState()
+            LazyRow(state = row, contentPadding = PaddingValues(horizontal = 20.dp),
+                flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(row),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                itemsIndexed(featured, key = { _, item -> item.id }) { _, album ->
+                    FeaturedAlbum(album, Modifier.width(width).aspectRatio(1.22f)) {
+                        onOpenCollection("playlist", album.id)
+                    }
+                }
             }
         }
-
         val daily = home.dailyTracks
-        if (daily.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) {
-            AudioSectionHeader(title = "精选歌曲")
+        if (daily.isNotEmpty()) {
+            Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "精选歌曲") }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val width = minOf(420.dp, maxWidth - if (daily.size > 3) 32.dp else 0.dp)
+                LazyRow {
+                    itemsIndexed(daily.chunked(3)) { page, tracks ->
+                        Column(Modifier.width(width)) {
+                            tracks.forEachIndexed { i, track ->
+                                AudioTrackRow(track, onClick = { onPlay(daily, page * 3 + i) })
+                            }
+                        }
+                    }
+                }
+            }
         }
-        daily.forEachIndexed { index, track ->
-            AudioTrackRow(
-                track = track,
-                onClick = { onPlay(daily, index) },
-            )
+        if (home.playlists.size > 1) {
+            Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "专辑与歌单") }
+            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                itemsIndexed(home.playlists, key = { _, item -> item.id }) { _, album ->
+                    AudioPlaylistCard(album, { onOpenCollection("playlist", album.id) }, Modifier.width(164.dp))
+                }
+            }
         }
-
         val fresh = home.newTracks
         if (fresh.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp)) {
             AudioSectionHeader(title = "更多歌曲")
@@ -186,6 +196,23 @@ fun RecommendedPage(
             }
         }
 
+    }
+}
+
+@Composable
+private fun FeaturedAlbum(album: MusicPlaylist, modifier: Modifier, open: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Box(modifier.clip(shape).clickable(onClick = open)) {
+        AudioCover(album.coverUrl, seedFor(album.id), Modifier.matchParentSize(), 22.dp)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to Color.Transparent, .42f to Color.Transparent, 1f to Color.Black.copy(.84f))))
+        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+            Text(album.subtitle.ifBlank { "${album.trackCount} 首歌曲" }, color = Color.White.copy(.8f),
+                fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(album.title, fontSize = 23.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold,
+                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Box(Modifier.matchParentSize().border(.65.dp, Color.White.copy(.18f), shape))
     }
 }
 
@@ -232,107 +259,97 @@ fun ExplorePage(
     val state by vm.explore.collectAsStateWithLifecycle()
     val home by vm.home.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
-    AudioScrollColumn(barLink) {
-        // 搜索框
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 4.dp, bottom = 6.dp)
-                .height(44.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(SurfaceElevated)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SfIcon(systemName = "magnifyingglass", contentDescription = null, tint = LabelSecondary, size = 17.dp)
-            Spacer(Modifier.width(8.dp))
-            BasicTextField(
-                value = state.query,
-                onValueChange = { vm.onQueryChange(it) },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                textStyle = TextStyle(color = LabelPrimary, fontSize = 15.sp),
-                cursorBrush = SolidColor(SystemBlue),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (state.query.isEmpty()) {
-                            Text("搜索歌曲、歌手", color = LabelSecondary, fontSize = 15.sp)
+    val list = rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(state.query) { if (state.query.isNotBlank()) list.scrollToItem(0) }
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).scrollEdge {
+        if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
+    }, state = list, contentPadding = PaddingValues(bottom = 164.dp)) {
+        item(key = "search") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 6.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(SurfaceElevated)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SfIcon(systemName = "magnifyingglass", contentDescription = null, tint = LabelSecondary, size = 17.dp)
+                Spacer(Modifier.width(8.dp))
+                BasicTextField(
+                    value = state.query,
+                    onValueChange = { vm.onQueryChange(it) },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = TextStyle(color = LabelPrimary, fontSize = 15.sp),
+                    cursorBrush = SolidColor(SystemBlue),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (state.query.isEmpty()) {
+                                Text("搜索歌曲、歌手", color = LabelSecondary, fontSize = 15.sp)
+                            }
+                            inner()
                         }
-                        inner()
+                    },
+                )
+                if (state.query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier.size(30.dp).clip(CircleShape).clickable { vm.clearQuery() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SfIcon(systemName = "xmark.circle.fill", contentDescription = "清空", tint = LabelSecondary, size = 17.dp)
                     }
-                },
-            )
-            if (state.query.isNotEmpty()) {
-                Box(
-                    modifier = Modifier.size(30.dp).clip(CircleShape).clickable { vm.clearQuery() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SfIcon(systemName = "xmark.circle.fill", contentDescription = "清空", tint = LabelSecondary, size = 17.dp)
                 }
             }
         }
-
         if (state.query.isBlank()) {
-            val tracks = remember(home) { home.playlists.flatMap { it.tracks }.distinctBy { it.id } }
-            val artists = remember(tracks) { tracks.map { it.artist }.filter { it.isNotBlank() }.distinct().take(12) }
-            if (artists.isNotEmpty()) {
-                Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "艺人") }
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(artists) { _, artist ->
-                        io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = { onOpenCollection("artist", artist) }) {
-                            Text(artist, color = LabelPrimary, fontSize = 15.sp)
+            val albums = home.playlists
+            if (albums.isEmpty()) item {
+                Text("在左上角选择音源或添加本地音乐", Modifier.fillParentMaxHeight().padding(20.dp), color = LabelSecondary)
+            } else {
+                item(key = "featured") {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        FeaturedAlbum(albums.first(), Modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(1.12f)) {
+                            onOpenCollection("playlist", albums.first().id)
                         }
                     }
                 }
-            }
-            if (home.playlists.isEmpty()) {
-                Text("在左上角选择音源或添加本地音乐", Modifier.padding(20.dp), color = LabelSecondary, fontSize = 15.sp)
-            } else {
-                Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "浏览专辑与歌单") }
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(home.playlists, key = { _, album -> album.id }) { _, album ->
-                        AudioPlaylistCard(album, { onOpenCollection("playlist", album.id) }, Modifier.width(170.dp))
+                val artists = albums.asSequence().flatMap { it.tracks.asSequence() }.map { it.artist }
+                    .filter { it.isNotBlank() && it != "未知艺人" }.distinct().take(12).toList()
+                if (artists.isNotEmpty()) item(key = "artists") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        itemsIndexed(artists) { _, artist ->
+                            io.github.neoruaa.glasmio.ui.GlasmioButton(onClick = { onOpenCollection("artist", artist) }) {
+                                Text(artist, color = LabelPrimary, fontSize = 15.sp)
+                            }
+                        }
                     }
                 }
-                Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "随心听") }
-                tracks.take(10).forEachIndexed { i, song -> AudioTrackRow(song, onClick = { onPlay(tracks, i) }) }
+                itemsIndexed(albums.drop(1).chunked(2)) { _, pair ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { album ->
+                            AudioPlaylistCard(album, { onOpenCollection("playlist", album.id) }, Modifier.weight(1f))
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                val tracks = albums.asSequence().flatMap { it.tracks.asSequence() }.distinctBy { it.id }.take(10).toList()
+                if (tracks.isNotEmpty()) item { Column(Modifier.padding(horizontal = 20.dp)) { AudioSectionHeader(title = "随心听") } }
+                itemsIndexed(tracks) { i, song -> AudioTrackRow(song, onClick = { onPlay(tracks, i) }) }
             }
         } else {
-            // 搜索结果
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                AudioSectionHeader(
-                    title = "搜索结果",
-                    subtitle = when {
-                        state.searching -> "搜索中…"
-                        state.error != null -> state.error
-                        state.results != null -> "${state.results!!.size} 首歌曲"
-                        else -> null
-                    },
-                )
-            }
-            val results = state.results
-            when {
-                state.searching && results == null -> Box(
-                    Modifier.fillMaxWidth().padding(top = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) { CircularProgressIndicator(Modifier.size(26.dp), color = SystemBlue, strokeWidth = 2.5.dp) }
-                results != null && results.isEmpty() -> Box(
-                    Modifier.fillMaxWidth().padding(top = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = state.error ?: "没有找到相关内容",
-                        color = LabelSecondary,
-                        fontSize = 14.sp,
-                    )
-                }
-                results != null -> results.forEachIndexed { index, track ->
-                    AudioTrackRow(track = track, onClick = { onPlay(results, index) })
-                }
-            }
+            val results = state.results.orEmpty()
+            item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                if (state.searching) CircularProgressIndicator(Modifier.size(24.dp), color = SystemBlue)
+                else Text(state.error ?: if (results.isEmpty()) "没有找到相关内容" else "找到 ${results.size} 首歌曲", color = LabelSecondary)
+            } }
+            itemsIndexed(results) { i, song -> AudioTrackRow(song, onClick = { onPlay(results, i) }) }
         }
     }
 }
@@ -353,110 +370,77 @@ fun LibraryPage(
     val sources by vm.sources.collectAsStateWithLifecycle()
     val playlists by vm.libraryPlaylists.collectAsStateWithLifecycle()
     val recents by app.container.musicLibraryStore.recentTracks.collectAsStateWithLifecycle(initialValue = emptyList())
-    val likedIds by app.container.musicLibraryStore.likedIds.collectAsStateWithLifecycle(initialValue = emptySet())
-    val enabledCount = sources.count { it.enabled }
-
-    AudioScrollColumn(barLink) {
-        // 音源管理入口（音乐库页）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 10.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(SurfaceElevated)
-                .clickable(onClick = onOpenSources)
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SfIcon(systemName = "music.note", contentDescription = null, tint = SystemBlue, size = 19.dp)
-            Spacer(Modifier.width(10.dp))
-            Text("音源管理", color = LabelPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text(
-                text = "已导入 ${sources.size} 个 · 启用 $enabledCount 个",
-                color = LabelSecondary,
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.width(4.dp))
-            SfIcon(systemName = "chevron.right", contentDescription = null, tint = LabelSecondary, size = 11.dp)
-        }
-
-        // 最近 / 下载 / 收藏
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 10.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(SurfaceElevated),
-        ) {
-            LibraryQuickRow(
-                symbolName = "clock",
-                title = "最近播放",
-                count = recents.size,
-                onClick = { onOpenList("recent") },
-            )
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Separator).padding(horizontal = 14.dp))
-            LibraryQuickRow(
-                symbolName = "arrow.down.circle",
-                title = "下载",
-                count = 0,
-                onClick = { onOpenList("downloads") },
-            )
-            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Separator))
-            LibraryQuickRow(
-                symbolName = "heart",
-                title = "收藏",
-                count = likedIds.size,
-                onClick = { onOpenList("favorites") },
-            )
-        }
-
-        if (playlists.isEmpty()) return@AudioScrollColumn
-        // 歌单两列网格
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            AudioSectionHeader(
-                title = "我的专辑与歌单",
-            )
-        }
-        playlists.chunked(2).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                rowItems.forEach { playlist ->
-                    AudioPlaylistCard(
-                        playlist = playlist,
-                        onClick = { onOpenCollection("playlist", playlist.id) },
-                        modifier = Modifier.weight(1f),
-                    )
+    val liked by app.container.musicLibraryStore.likedTracks.collectAsStateWithLifecycle(emptyList())
+    val local by app.container.musicLibraryStore.localTracks.collectAsStateWithLifecycle(emptyList())
+    val login by vm.account.signedIn.collectAsStateWithLifecycle()
+    val profile by vm.account.displayName.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val list = rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tracks = when (tab) { 1 -> liked; 2 -> recents; 3 -> local; else -> emptyList() }
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).scrollEdge {
+        if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset
+    }, state = list, contentPadding = PaddingValues(bottom = 164.dp)) {
+        item(key = "account") {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSources).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(50.dp).background(SystemBlue.copy(.15f), CircleShape), contentAlignment = Alignment.Center) {
+                    SfIcon("person", null, tint = SystemBlue, size = 24.dp)
                 }
-                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text(profile ?: sources.find { it.id == login }?.name ?: "音源与账号",
+                        color = LabelPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(if (login != null) "已登录 · 管理授权" else if (sources.isEmpty()) "添加音源" else "登录或管理音源",
+                        color = LabelSecondary, fontSize = 13.sp)
+                }
+                SfIcon("chevron.right", null, tint = LabelSecondary, size = 13.dp)
             }
         }
+        item(key = "categories") {
+            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                itemsIndexed(listOf("歌单", "收藏", "最近播放", "本地音乐")) { i, label ->
+                    val active = tab == i
+                    Text(label, Modifier.clip(CircleShape)
+                        .background(if (active) SystemBlue.copy(.16f) else SurfaceElevated)
+                        .border(.7.dp, if (active) SystemBlue.copy(.46f) else Separator, CircleShape)
+                        .clickable { tab = i; scope.launch { list.scrollToItem(0) } }
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                        fontSize = 14.sp, color = if (active) SystemBlue else LabelPrimary)
+                }
+            }
+        }
+        if (tab == 0) {
+            if (playlists.isEmpty()) item { EmptyLibrary("还没有歌单", Modifier.fillParentMaxHeight()) }
+            itemsIndexed(playlists, key = { _, album -> "album:" + album.id }) { _, album ->
+                Row(Modifier.fillMaxWidth().clickable { onOpenCollection("playlist", album.id) }
+                    .padding(horizontal = 20.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AudioCover(album.coverUrl, seedFor(album.id), Modifier.size(68.dp), 13.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(album.title, color = LabelPrimary, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(album.subtitle.ifBlank { "${album.trackCount} 首" }, fontSize = 13.sp, color = LabelSecondary, maxLines = 1)
+                    }
+                    SfIcon("chevron.right", null, tint = LabelSecondary, size = 12.dp)
+                }
+            }
+        } else {
+            if (tracks.isEmpty()) item { EmptyLibrary(listOf("", "还没有收藏歌曲", "最近没有播放", "还没有添加本地音乐")[tab], Modifier.fillParentMaxHeight()) }
+            else item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ onPlay(tracks, 0) }) { Text("播放全部 · ${tracks.size} 首") }
+                    Spacer(Modifier.weight(1f))
+                    if (tab != 3) TextButton({ onOpenList(if (tab == 1) "favorites" else "recent") }) { Text("管理") }
+                }
+            }
+            itemsIndexed(tracks) { i, song -> AudioTrackRow(song, onClick = { onPlay(tracks, i) }) }
+        }
     }
-
 }
 
 @Composable
-private fun LibraryQuickRow(
-    symbolName: String,
-    title: String,
-    count: Int,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SfIcon(systemName = symbolName, contentDescription = null, tint = LabelSecondary, size = 18.dp)
-        Spacer(Modifier.width(11.dp))
-        Text(title, color = LabelPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Text("$count", color = LabelSecondary, fontSize = 13.sp)
-        Spacer(Modifier.width(6.dp))
-        SfIcon(systemName = "chevron.right", contentDescription = null, tint = LabelSecondary, size = 11.dp)
+private fun EmptyLibrary(text: String, modifier: Modifier) {
+    Box(modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = LabelSecondary)
     }
 }

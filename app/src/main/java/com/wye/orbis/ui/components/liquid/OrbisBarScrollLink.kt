@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.components.liquid
 
+import com.wye.orbis.ui.components.frostedScroll
+
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -61,8 +62,9 @@ fun rememberOrbisPageScrollState(link: OrbisBarScrollLink): ScrollState {
     return rememberScrollState()
 }
 
+@Composable
 fun Modifier.orbisBarScroll(link: OrbisBarScrollLink, scrollState: ScrollState): Modifier =
-    nestedScroll(link).verticalScroll(scrollState)
+    nestedScroll(link).frostedScroll(scrollState)
 
 /**
  * 四个 Tab 页共用的可滚动页面容器（骨架阶段）：

@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.audio
 
+import com.wye.orbis.ui.components.scrollEdge
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -143,8 +145,12 @@ fun AudioListScreen(
                     )
                 }
             } else {
+                val edgeState = androidx.compose.foundation.lazy.rememberLazyListState()
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = edgeState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().scrollEdge {
+                        if (edgeState.firstVisibleItemIndex == 0) edgeState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                    },
                     contentPadding = PaddingValues(top = 6.dp, bottom = 130.dp),
                 ) {
                     item(key = "summary") {

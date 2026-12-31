@@ -1,5 +1,7 @@
 package com.wye.orbis.ui.video
 
+import com.wye.orbis.ui.components.headerEdge
+
 import android.app.Application
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
@@ -466,7 +468,9 @@ fun VideoScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .nestedScroll(barLink),
+                                .nestedScroll(barLink).headerEdge {
+                                    if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                                },
                         ) {
                             item(key = "hero") {
                                 HeroCarousel(
