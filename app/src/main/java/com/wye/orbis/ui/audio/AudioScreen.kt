@@ -1,6 +1,5 @@
 package com.wye.orbis.ui.audio
 
-import com.wye.netease.NetEase
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -139,6 +138,7 @@ fun AudioScreen(
                             onPlay = playAndOpen,
                         )
                         AudioPage.Library -> LibraryPage(
+                            addLocal = addLocal,
                             barLink = barLink,
                             list = list,
                             inset = top,
@@ -158,7 +158,7 @@ fun AudioScreen(
                 .statusBarsPadding().padding(start = 20.dp, top = 8.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    MusicSourceButton(vm, addLocal, onOpenSources)
+                    MusicSourceButton(vm)
                 }
                 AudioPageSwitchButton(
                     current = page,
@@ -208,23 +208,15 @@ private fun AudioPageSwitchButton(
 }
 
 @Composable
-private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: () -> Unit) {
+private fun MusicSourceButton(vm: AudioViewModel) {
     val id by vm.selected.collectAsStateWithLifecycle()
     val all by vm.sources.collectAsStateWithLifecycle()
     val options = all.filter { it.enabled }
-    val selected = options.find { it.id == id }
-    val cloud = rememberCloudAccount()
-    val cloudEnabled = options.any { it.id == NetEase.ID } && (id.isEmpty() || id == NetEase.ID)
-    val library by vm.personal.collectAsStateWithLifecycle()
-    val login by vm.account.signedIn.collectAsStateWithLifecycle()
-    var showAccount by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val target = selected?.takeIf { it.oauth != null || it.qrLogin != null } ?: options.find { it.id == login }
-    if (showAccount && target != null) MusicAccountDialog(target, vm.account) { showAccount = false }
     var expanded by remember { mutableStateOf(false) }
     val choices = listOf("" to "全部音源", LOCAL_MUSIC to "本地音乐") + options.map { it.id to it.name }
     val title = choices.find { it.first == id }?.second ?: "全部音源"
     GlasmioMenu(expanded = expanded, onExpandedChange = { expanded = it },
-        itemCount = choices.size + 2 + (if (target != null) 1 else 0) + (if (cloudEnabled) 1 else 0),
+        itemCount = choices.size,
         anchor = { open ->
             GlasmioButton(onClick = open) {
                 Text(title, Modifier.widthIn(max = 130.dp), color = LabelPrimary, fontSize = 15.sp,
@@ -236,16 +228,5 @@ private fun MusicSourceButton(vm: AudioViewModel, addLocal: () -> Unit, manage: 
         choices.forEach { (key, name) ->
             GlasmioMenuItem(name, { close(); vm.select(key) }, systemName = if (id == key) "checkmark" else "music.note", backdrop = backdrop)
         }
-        if (cloudEnabled) {
-            GlasmioMenuItem(if (library == null) "登录网易云音乐" else "同步网易云歌单",
-                { close(); cloud(CloudAction.Sync) }, systemName = "person", backdrop = backdrop)
-        }
-        if (target != null) {
-            val label = if (target.id == login) "已登录" else "登录"
-            GlasmioMenuItem("$label · ${target.name}", { close(); showAccount = true },
-                systemName = "person", backdrop = backdrop)
-        }
-        GlasmioMenuItem("添加本地音乐", { close(); addLocal() }, systemName = "plus", backdrop = backdrop)
-        GlasmioMenuItem("管理音源", { close(); manage() }, systemName = "gearshape", backdrop = backdrop)
     }
 }

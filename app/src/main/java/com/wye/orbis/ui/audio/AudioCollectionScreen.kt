@@ -74,9 +74,17 @@ fun AudioCollectionScreen(
 
     var collection by remember(kind, id) { mutableStateOf<MusicPlaylist?>(null) }
     var loaded by remember(kind, id) { mutableStateOf(false) }
-    LaunchedEffect(kind, id) {
+    var attempt by remember(kind, id) { mutableStateOf(0) }
+    var issue by remember(kind, id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(kind, id, attempt) {
+        issue = null
         loaded = false
-        collection = runCatching { repository.loadCollection(kind, id) }.getOrNull()
+        collection = try { repository.loadCollection(kind, id) }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (error: Exception) {
+            issue = (error as? com.wye.netease.NetEase.SourceError)?.message ?: "请检查网络连接后重试"
+            null
+        }
         loaded = true
     }
 
@@ -114,9 +122,10 @@ fun AudioCollectionScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("未找到该$label", color = LabelPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("暂时无法加载$label", color = LabelPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
-                Text(if (id.startsWith(com.wye.netease.NetEase.ID + ":")) "当前只能查看网易云公开的歌单内容。请检查网络和音源状态。" else "请检查网络和音源状态。", color = LabelSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                Text(issue ?: "请检查音源是否启用", color = LabelSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                androidx.compose.material3.TextButton({ attempt++ }) { Text("重新加载") }
             }
         } else {
             val data = collection!!
@@ -256,7 +265,7 @@ private fun CollectionHero(
             )
         }
         Text(
-            text = if (data.id.startsWith(com.wye.netease.NetEase.ID + ":")) "网易云音乐 · 公开曲目 ${data.tracks.size} 首"
+            text = if (data.id.startsWith(com.wye.netease.NetEase.ID + ":")) "网易云音乐 · ${data.tracks.size} 首"
                 else "$kindLabel · ${data.trackCount} 首",
             color = LabelSecondary.copy(alpha = 0.86f),
             fontSize = 12.sp,

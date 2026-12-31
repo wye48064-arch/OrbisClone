@@ -27,7 +27,9 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.draw.shadow
 import kotlin.math.abs
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +54,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import com.wye.orbis.ui.components.OrbisDialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -110,6 +111,7 @@ import kotlin.math.roundToInt
  * - shuffle / 上一首 / 播放 / 下一首 / repeat，音量条；底部歌词 + 队列入口；下滑关闭；
  * - 歌词模式：左上小封面，大字逐字高亮、译文在下，点行跳转，手动滚动暂停跟随 3 秒，控制区 3 秒淡出。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> Unit) {
     val context = LocalContext.current
@@ -154,19 +156,37 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
 
     var lyrics by remember(track?.id) { mutableStateOf<ParsedLyrics?>(null) }
 
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    val dismissThresholdPx = with(LocalDensity.current) { 120.dp.toPx() }
+    val lyricsScroll = rememberLazyListState()
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    var offsetFraction by remember { mutableFloatStateOf(1f) }
+    var inMotion by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var closing by remember { mutableStateOf(false) }
+    var height by remember { mutableFloatStateOf(1f) }
+    val threshold = with(LocalDensity.current) { 94.dp.toPx() }
+
+    fun settle(close: Boolean) {
+        if (closing) return
+        closing = close
+        inMotion?.cancel()
+        inMotion = scope.launch {
+            animate(offsetFraction, if (close) 1f else 0f, animationSpec =
+                if (close) tween(230) else spring(dampingRatio = .93f, stiffness = 410f)
+            ) { value, _ -> offsetFraction = value.coerceIn(0f, 1f) }
+            if (close) latestDismiss()
+        }
+    }
+    LaunchedEffect(Unit) { settle(false) }
 
     fun wake() {
         lastInteraction = SystemClock.uptimeMillis()
         controlsVisible = true
     }
 
-    BackHandler { if (lyricsMode) lyricsMode = false else onDismiss() }
+    BackHandler { if (lyricsMode) lyricsMode = false else settle(true) }
 
     // 队列被清空或进程重建后没有当前歌曲时自动退回，不留在空播放页
     LaunchedEffect(track == null) {
-        if (track == null) onDismiss()
+        if (track == null && !closing) latestDismiss()
     }
 
     // 进度轮询：拖动进度条时暂停外部位置覆盖
@@ -204,11 +224,45 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PureBlack),
-    ) {
+    // The gesture surface stays put. Artwork, gradient and controls share one moving layer.
+    val scrollableLyrics = lyricsMode && !lyrics?.lines.isNullOrEmpty()
+    Box(Modifier.fillMaxSize().onSizeChanged { height = it.height.coerceAtLeast(1).toFloat() }
+        .pointerInput(lyricsMode, scrollableLyrics) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val header = down.position.y < 155.dp.toPx()
+                val short = size.height < 560.dp.toPx()
+                val slop = viewConfiguration.touchSlop
+                var dragging = false
+                var last = down.position.y
+                try {
+                    while (!closing) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val point = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!point.pressed || event.changes.size != 1) break
+                        val dy = point.position.y - down.position.y
+                        val dx = point.position.x - down.position.x
+                        if (!dragging) {
+                            if (abs(dx) > slop && abs(dx) >= abs(dy)) break
+                            if (dy < -slop) break
+                            if (dy < slop) continue
+                            // Let text scroll until its upper edge. The grabber and header always work.
+                            if (!header && (short || (scrollableLyrics && lyricsScroll.canScrollBackward))) break
+                            inMotion?.cancel()
+                            dragging = true
+                            last += slop
+                        }
+                        point.consume()
+                        offsetFraction = (offsetFraction + (point.position.y - last) / height).coerceIn(0f, 1f)
+                        last = point.position.y
+                    }
+                } finally {
+                    if (dragging) settle(offsetFraction * height >= threshold)
+                }
+            }
+        }) {
+    Box(Modifier.fillMaxSize().graphicsLayer { translationY = height * offsetFraction }
+        .background(PureBlack)) {
         val current = track
         if (current == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -240,51 +294,12 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                     }
                 },
                 overlayContent = {
-        // 非歌词模式：整页下滑关闭
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (!lyricsMode && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 610) {
-                        Modifier.pointerInput(lyricsMode) {
-                            detectVerticalDragGestures(
-                                onVerticalDrag = { change, amount ->
-                                    change.consume()
-                                    dragOffset = (dragOffset + amount).coerceAtLeast(0f)
-                                },
-                                onDragEnd = {
-                                    if (dragOffset > dismissThresholdPx) {
-                                        onDismiss()
-                                    } else {
-                                        val start = dragOffset
-                                        scope.launch {
-                                            animate(start, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ ->
-                                                dragOffset = value
-                                            }
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    val start = dragOffset
-                                    scope.launch {
-                                        animate(start, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ ->
-                                            dragOffset = value
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    } else {
-                        // 歌词模式：点击空白处唤出控制区
-                        Modifier.pointerInput(lyricsMode) {
-                            detectTapGestures(onTap = { wake() })
-                        }
-                    },
-                )
-                .graphicsLayer { translationY = dragOffset },
-        ) {
+                Box(Modifier.fillMaxSize().pointerInput(lyricsMode) {
+                    detectTapGestures(onTap = { wake() })
+                }) {
                 PlayerMainContent(
                     lyricsMode = lyricsMode,
+                    lyricsScroll = lyricsScroll,
                     lyrics = lyrics,
                     offsetMs = offset,
                     showControls = controlsVisible || !isPlaying,
@@ -303,7 +318,16 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                     volume = volume,
                     shuffle = shuffle,
                     repeatMode = repeatMode,
-                    onDismiss = onDismiss,
+                    onDismiss = { settle(true) },
+                    onEnqueue = {
+                        wake()
+                        val added = queueManager.enqueue(current)
+                        android.widget.Toast.makeText(context,
+                            if (added) "已加入队列末尾" else "已在待播队列中",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onTimer = { wake(); options = "timer" },
+                    timerActive = minutes > 0,
                     onToggleLike = { scope.launch { libraryStore.toggleLike(current) } },
                     onSeekStart = {
                         isSeeking = true
@@ -359,11 +383,18 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
 
         if (options != null) {
             val timer = options == "timer"
-            OrbisDialog(
+            ModalBottomSheet(
                 onDismissRequest = { options = null },
-                title = { Text(if (timer) "睡眠定时" else "歌词来源与时间校准", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                containerColor = com.wye.orbis.ui.theme.SurfaceElevated,
+                contentColor = LabelPrimary,
+            ) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (timer) "睡眠定时" else "歌词来源与时间校准", Modifier.weight(1f),
+                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        PlainAudioIcon("xmark", "关闭", { options = null }, iconSize = 16.dp)
+                    }
                         if (timer) {
                             if (minutes > 0) Text("剩余 $minutes 分钟", color = SystemBlue)
                             listOf(15, 30, 45, 60, 0).forEach { n ->
@@ -396,11 +427,8 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
                             }
                             if (lyrics?.isEmpty == true) Text("该来源未找到匹配歌词", fontSize = 12.sp)
                         }
-                    }
-                },
-                confirmButton = { Text("完成", color = SystemBlue,
-                    modifier = Modifier.clickable { options = null }.padding(10.dp)) },
-            )
+                }
+            }
         }
         if (queueOpen && track != null) {
             PlayerQueueSheet(
@@ -419,12 +447,17 @@ fun MusicPlayerScreen(onDismiss: () -> Unit, onCollection: (String, String) -> U
             )
         }
     }
+    }
 }
 
 /* ------------------------------ 主播放页布局 ------------------------------ */
 
 @Composable
 private fun PlayerMainContent(
+    lyricsScroll: LazyListState,
+    onEnqueue: () -> Unit,
+    onTimer: () -> Unit,
+    timerActive: Boolean,
     lyricsMode: Boolean,
     lyrics: ParsedLyrics?,
     offsetMs: Long,
@@ -472,7 +505,9 @@ private fun PlayerMainContent(
     val controlsAlpha by animateFloatAsState(if (!lyricsMode || showControls) 1f else 0f, tween(280), label = "controls")
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         .then(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-        Box(Modifier.fillMaxWidth().height(32.dp).clickable(onClickLabel = "收起播放页", onClick = onDismiss),
+        Box(Modifier.fillMaxWidth().height(36.dp).clickable(
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            indication = null, onClickLabel = "收起播放页", onClick = onDismiss),
             contentAlignment = Alignment.Center) {
             Box(Modifier.size(58.dp, 5.dp).background(Color.White.copy(.52f), CircleShape))
         }
@@ -517,7 +552,8 @@ private fun PlayerMainContent(
                                         drag = 0f
                                     },
                                 ) { change, dx -> change.consume(); drag += dx }
-                            }.clickable(onClickLabel = "查看歌词", onClick = onOpenLyrics)) {
+                            }.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null, onClickLabel = "查看歌词", onClick = onOpenLyrics)) {
                             AnimatedContent(track, transitionSpec = {
                                 (slideInHorizontally(tween(370)) { (direction * it).toInt() } + fadeIn(tween(200))) togetherWith
                                     (slideOutHorizontally(tween(370)) { (-direction * it).toInt() } + fadeOut(tween(270)))
@@ -533,7 +569,7 @@ private fun PlayerMainContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (showingLyrics) {
-                        AudioCover(track.coverUrl, seedFor(track.id), Modifier.size(64.dp).clickable(onClick = onOpenLyrics), 9.dp)
+                        AudioCover(track.coverUrl, seedFor(track.id), Modifier.size(64.dp).audioScaleClickable(onClick = onOpenLyrics), 9.dp)
                         Spacer(Modifier.width(12.dp))
                     }
                     Column(Modifier.weight(1f)) {
@@ -553,6 +589,9 @@ private fun PlayerMainContent(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 3.dp),
                         )
+                    }
+                    if (!showingLyrics) {
+                        PlainAudioIcon("text.badge.plus", "加入待播队列", onEnqueue, iconSize = 20.dp)
                     }
                     PlainAudioIcon(
                         systemName = if (liked) "heart.fill" else "heart",
@@ -607,7 +646,7 @@ private fun PlayerMainContent(
                 }
 
                 if (showingLyrics) {
-                    LyricPane(lyrics, offsetMs, positionMs, seekLine,
+                    LyricPane(lyrics, offsetMs, positionMs, seekLine, lyricsScroll,
                         Modifier.fillMaxWidth().then(if (short) Modifier.height(250.dp) else Modifier.weight(1f)))
                 }
             }
@@ -629,8 +668,19 @@ private fun PlayerMainContent(
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(formatMillisClock(shownPosition), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
+                val quality = when (val value = track.quality.trim().uppercase()) {
+                    "HIRES", "HI-RES" -> "Hi-Res"
+                    "LOSSLESS" -> "无损"
+                    "HQ" -> "高品质"
+                    else -> value.take(8)
+                }
+                if (quality.isNotBlank()) Text(quality, fontSize = 10.sp, lineHeight = 14.sp,
+                    color = Color.White.copy(.86f), fontWeight = FontWeight.Medium,
+                    modifier = Modifier.border(.8.dp, Color.White.copy(.32f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp))
                 Text("−" + formatMillisClock((durationMs - shownPosition).coerceAtLeast(0L)), color = LabelPrimary.copy(alpha = 0.68f), fontSize = 11.sp)
             }
         }
@@ -703,16 +753,23 @@ private fun PlayerMainContent(
             SfIcon(systemName = "speaker.wave.3.fill", contentDescription = null, tint = LabelPrimary.copy(alpha = 0.65f), size = 15.dp)
         }
 
-        // 底部：歌词 + 队列
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 14.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            BottomPillButton(symbolName = if (lyricsMode) "square.stack" else "bubble.left", label = if (lyricsMode) "封面" else "歌词", onClick = onOpenLyrics, modifier = Modifier.weight(1f))
-            BottomPillButton(symbolName = "list.bullet", label = "队列", onClick = onOpenQueue, modifier = Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 14.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val context = LocalContext.current
+            Row(Modifier.weight(1f).height(44.dp).audioScaleClickable {
+                runCatching { context.startActivity(android.content.Intent(android.provider.Settings.Panel.ACTION_VOLUME)) }
+            }, verticalAlignment = Alignment.CenterVertically) {
+                SfIcon("iphone", "音量与输出", tint = LabelPrimary.copy(.86f), size = 19.dp)
+                Spacer(Modifier.width(7.dp))
+                Text("本机", color = LabelPrimary.copy(.86f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            ControlIcon("timer", "睡眠定时", if (timerActive) SystemBlue else LabelPrimary, 20.dp, onTimer)
+            ControlIcon("list.bullet", "播放队列", LabelPrimary, 20.dp, onOpenQueue)
+            ControlIcon(if (lyricsMode) "square.stack" else "bubble.left",
+                if (lyricsMode) "显示封面" else "显示歌词", if (lyricsMode) SystemBlue else LabelPrimary, 21.dp, onOpenLyrics)
         }
         }
-        if (lyricsMode && !showControls) Box(Modifier.matchParentSize().clickable(onClick = wake))
+        if (lyricsMode && !showControls) Box(Modifier.matchParentSize().audioScaleClickable(onClick = wake))
         }
     }
 }
@@ -762,21 +819,6 @@ private fun RepeatControl(
     }
 }
 
-@Composable
-private fun BottomPillButton(
-    symbolName: String,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier.height(44.dp).audioScaleClickable(onClick = onClick),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        SfIcon(systemName = symbolName, contentDescription = null, tint = LabelPrimary, size = 16.dp)
-        Spacer(Modifier.width(7.dp))
-        Text(label, color = LabelPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
 /* ------------------------------ 歌词模式 ------------------------------ */
 
 @Composable
@@ -785,6 +827,7 @@ private fun LyricPane(
     offsetMs: Long,
     positionMs: Long,
     onSeekTo: (Long) -> Unit,
+    listState: LazyListState,
     modifier: Modifier,
 ) {
     val lines = lyrics?.lines.orEmpty()
@@ -792,7 +835,6 @@ private fun LyricPane(
     val currentIndex = remember(lines, lyricPosition) {
         if (lines.isEmpty()) -1 else lines.indexOfLast { it.startMs <= lyricPosition + 120L }.coerceAtLeast(0)
     }
-    val listState = rememberLazyListState()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     var followPausedUntil by remember { mutableLongStateOf(0L) }
 

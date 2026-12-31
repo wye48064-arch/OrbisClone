@@ -67,6 +67,12 @@ class MusicRepository(
         return Result.success((local + remote.getOrNull().orEmpty()).distinctBy { it.id })
     }
 
+    suspend fun publicPicks(id: String) = withContext(Dispatchers.IO) {
+        if (configFor(NetEase.ID) == null) emptyList()
+        else runCatching { NetEase.detail(id.substringAfter(':').toLong()).tracks.take(16).map { it.asTrack() } }
+            .getOrDefault(emptyList())
+    }
+
     suspend fun loadCollection(kind: String, id: String): MusicPlaylist? {
         if (kind == "artist" || kind == "album") {
             val hits = search(id).getOrNull().orEmpty().filter {
@@ -81,7 +87,7 @@ class MusicRepository(
         val sourceId = id.substringBefore(':', missingDelimiterValue = "")
         val cfg = configFor(sourceId) ?: return null
         if (sourceId == NetEase.ID) return withContext(Dispatchers.IO) {
-            runCatching { NetEase.detail(id.substringAfter(':').toLong()).asPlaylist() }.getOrNull()
+            sourceStore.cloud.playlist(id.substringAfter(':').toLong())
         }
         return withContext(Dispatchers.IO) { apiFor(cfg).playlists().getOrNull()?.firstOrNull { it.id == id } }
     }
@@ -97,6 +103,12 @@ class MusicRepository(
         }
         val cfg = configFor(track.sourceId)
             ?: return Result.failure(IllegalStateException("该歌曲所属音源未导入或已停用"))
+        if (cfg.id == NetEase.ID) {
+            return try {
+                Result.success(sourceStore.cloud.playback(track.id.substringAfter(':').toLong()))
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (error: Exception) { Result.failure(error) }
+        }
         return withContext(Dispatchers.IO) {
             apiFor(cfg).playUrl(track, quality.ifBlank { "SQ" })
         }.recoverCatching { err ->

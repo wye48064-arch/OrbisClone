@@ -113,6 +113,7 @@ private val Context.musicSourceDataStore by preferencesDataStore(name = "orbis_m
 class MusicSourceStore(private val context: Context) {
     private val gson = Gson()
     private val dataStore = context.applicationContext.musicSourceDataStore
+    internal val cloud = CloudSession(context.applicationContext)
     private val listType = TypeToken.getParameterized(List::class.java, MusicSourceConfig::class.java).type
     private val key = stringPreferencesKey("sources_json")
 
@@ -262,7 +263,7 @@ class MusicSourceApi(
     }
 
     fun playUrl(track: MusicTrack, quality: String = track.quality): Result<String> = runCatching {
-        if (config.id == NetEase.ID) return@runCatching NetEase.playback(track.id.substringAfter(':').toLong())
+        require(config.id != NetEase.ID) { "网易云播放需要会话" }
         var url = fill(
             config.endpoints.playUrl,
             mapOf("id" to track.id.removePrefix("${config.id}:"), "quality" to quality, "q" to quality),

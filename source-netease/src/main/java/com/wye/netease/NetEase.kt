@@ -4,12 +4,13 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Anonymous catalogue. The web account lives in another process and never shares its session. */
+/** Public catalogue and parsers for the separate account process. */
 object NetEase {
     const val ID = "builtin-netease"
     const val SITE = "https://music.163.com"
@@ -84,16 +85,47 @@ object NetEase {
         "offset" to 0).items("playlists").mapNotNull(::playlist)
 
     fun detail(id: Long): Playlist {
-        val result = api("playlist/detail", "id" to id).getAsJsonObject("result")
+        val result = api("v6/playlist/detail", "id" to id, "n" to 5000, "s" to 0).getAsJsonObject("playlist")
         return requireNotNull(playlist(result)).copy(tracks = tracks(result, "tracks"))
     }
 
     fun lyrics(id: Long) = api("song/lyric", "id" to id, "lv" to 1, "tv" to 1)
         .getAsJsonObject("lrc")?.value("lyric").orEmpty()
 
-    // Only the provider's public player link. Do not substitute another service on denied playback.
-    fun playback(id: Long): String {
-        require(id > 0)
-        return "$SITE/song/media/outer/url?id=$id.mp3"
+    class SourceError(message: String) : IOException(message)
+
+    private fun response(json: String, id: Long): JsonObject {
+        val result = JsonParser.parseString(json).asJsonObject
+        when (result.value("error")) {
+            "denied" -> throw SourceError("请在媒体库重新登录网易云音乐，确认账号有访问权限")
+            "unavailable" -> throw SourceError("网易云暂未提供此内容")
+            null -> Unit
+            else -> throw SourceError("无法连接网易云音乐，请稍后重试")
+        }
+        if (result.number("id") != id) throw SourceError("网易云返回的内容与请求不一致")
+        return result
+    }
+
+    fun sessionPlaylist(json: String, id: Long): Playlist {
+        val row = response(json, id)
+        val header = playlist(row) ?: throw SourceError("歌单暂时无法访问，请在媒体库重新同步")
+        val songs = tracks(row, "tracks")
+        if (header.count > 0 && songs.isEmpty()) throw SourceError("账号暂时无法查看该歌单，请重新登录后同步")
+        return header.copy(tracks = songs)
+    }
+
+    fun sessionPlayback(json: String, id: Long): String {
+        val row = response(json, id)
+        if (row.value("trial") == "true") throw SourceError("该账号仅可试听，请在网易云音乐中查看权益")
+        val raw = row.value("url")
+        if (row.number("code") != 200L || raw.isNullOrBlank()) {
+            throw SourceError("网易云未提供播放授权，请在媒体库确认登录和歌曲权限")
+        }
+        val url = raw.replaceFirst("http://", "https://").toHttpUrlOrNull()
+        if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            listOf(".music.126.net", ".music.163.com", ".music.127.net", ".music.126.com").none { url.host.endsWith(it) }) {
+            throw SourceError("网易云返回的播放地址不可用")
+        }
+        return url.toString()
     }
 }

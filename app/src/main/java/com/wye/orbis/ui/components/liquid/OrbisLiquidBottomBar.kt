@@ -9,7 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.wye.orbis.ui.navigation.OrbisTab
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
-import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 
 /** 底栏的五个入口：四个一级 Tab + 独立的搜索圆形按钮 */
@@ -39,7 +40,7 @@ private val searchItem: GlasmioTabItem<BarKey> =
  * 滚动联动：
  * - [compactProgress] 由页面的 NestedScrollConnection 驱动（0 展开 ~ 1 收缩成只含当前 Tab 的小胶囊，
  *   搜索圆钮跟随缩小）；
- * - [hintProgress] 让底栏在开始拖动时先轻微缩放（UIKit 的 5% hint）；
+ * - [shrinkProgress] 在没有迷你播放器时整体缩放，保留所有入口；
  * - 收缩状态点小胶囊会回调 [onExpand]。
  */
 @Composable
@@ -49,7 +50,7 @@ fun OrbisLiquidBottomBar(
     onSearch: () -> Unit,
     onExpand: () -> Unit,
     compactProgress: State<Float>,
-    hintProgress: State<Float>,
+    shrinkProgress: State<Float>,
     modifier: Modifier = Modifier,
 ) {
     val selectedKey = BarKey.entries.firstOrNull { it.tab == selected } ?: BarKey.Home
@@ -63,10 +64,14 @@ fun OrbisLiquidBottomBar(
         },
         onExpand = onExpand,
         compactProgress = compactProgress,
-        // 应用外边距 → 滚动轻微缩放 hint → 窗口 inset，顺序按 Glasmio 文档
+        // Scale the hit regions and the glass together without remeasuring the navigation row.
         modifier = modifier
             .padding(horizontal = 20.dp, vertical = 10.dp)
-            .glasmioNavigationScrollHint(hintProgress)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(.5f, .77f)
+                scaleX = 1f - .18f * shrinkProgress.value.coerceIn(0f, 1f)
+                scaleY = scaleX
+            }
             .fillMaxWidth()
             .navigationBarsPadding(),
         detachTrailingItem = true,

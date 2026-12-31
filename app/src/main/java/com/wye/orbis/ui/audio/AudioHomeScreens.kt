@@ -349,6 +349,7 @@ fun ExplorePage(
 
 @Composable
 fun LibraryPage(
+    addLocal: () -> Unit,
     barLink: OrbisBarScrollLink,
     list: LazyListState,
     inset: Dp,
@@ -398,6 +399,13 @@ fun LibraryPage(
                         color = LabelSecondary, fontSize = 13.sp)
                 }
                 SfIcon("chevron.right", null, tint = LabelSecondary, size = 13.dp)
+            }
+        }
+        item("library-actions") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                TextButton(addLocal) { Text("添加本地音乐") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onOpenSources) { Text("管理音源") }
             }
         }
         item(key = "categories") {

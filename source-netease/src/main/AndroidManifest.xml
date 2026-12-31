@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <service android:name=".SessionService" android:exported="false" android:process=":netease" />
         <activity android:name=".NetEaseActivity" android:exported="false"
             android:process=":netease" android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />

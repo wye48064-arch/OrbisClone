@@ -89,7 +89,7 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
             // Show covers immediately. Enrich recommendations without delaying the first frame.
             val first = loaded.playlists.firstOrNull { it.id.startsWith(NetEase.ID + ":") }
             if (first != null) {
-                val picks = repository.loadCollection("playlist", first.id)?.tracks.orEmpty().take(16)
+                val picks = repository.publicPicks(first.id)
                 ensureActive()
                 if (picks.isNotEmpty()) {
                     val songs = (loaded.dailyTracks + picks + loaded.newTracks).distinctBy { it.id }

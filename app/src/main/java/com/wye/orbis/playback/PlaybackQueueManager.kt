@@ -82,7 +82,8 @@ class PlaybackQueueManager(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                failure.value = "播放失败（${error.errorCodeName}）"
+                failure.value = if (selected.value?.sourceId == com.wye.netease.NetEase.ID)
+                    "网易云播放中断，请重试以刷新播放地址" else "播放失败（${error.errorCodeName}）"
                 busy.value = false
             }
         })
@@ -123,6 +124,9 @@ class PlaybackQueueManager(
                 player.prepare()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
+            } catch (error: com.wye.netease.NetEase.SourceError) {
+                busy.value = false
+                failure.value = error.message
             } catch (_: Exception) {
                 busy.value = false
                 failure.value = "无法播放，请检查文件权限或音源"
@@ -133,7 +137,7 @@ class PlaybackQueueManager(
     fun togglePlayPause() {
         when {
             selected.value == null -> return
-            failure.value != null -> load(cursor.value)
+            failure.value != null -> load(cursor.value, player.currentPosition.coerceAtLeast(0L))
             player.mediaItemCount == 0 -> autoStart = !autoStart
             player.playWhenReady && player.playbackState != Player.STATE_ENDED -> player.pause()
             else -> {
@@ -172,6 +176,12 @@ class PlaybackQueueManager(
         if (shuffle.value) selected.value?.let { previousIds.addLast(it.id) }
         if (previousIds.size > 100) previousIds.removeFirst()
         load(index)
+    }
+
+    fun enqueue(track: MusicTrack): Boolean {
+        if (songs.value.drop(cursor.value + 1).any { it.id == track.id }) return false
+        songs.value = songs.value + track
+        return true
     }
 
     fun toggleShuffle() {

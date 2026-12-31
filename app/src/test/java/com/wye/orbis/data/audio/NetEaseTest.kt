@@ -43,4 +43,21 @@ class NetEaseTest {
         assertNull(list.coverUrl)
         assertTrue(runCatching { NetEase.library("""{"code":200,"profile":null}""") }.isFailure)
     }
+    @Test fun accountPlaylistKeepsOrderAndRejectsWrongIdentity() {
+        val json = """{"id":20,"name":"My music","trackCount":2,
+           "tracks":[{"name":"B","id":99},{"name":"A","id":5}]}"""
+        assertEquals(listOf(99L,5L), NetEase.sessionPlaylist(json, 20).tracks.map { it.id })
+        assertTrue(runCatching { NetEase.sessionPlaylist(json, 21) }.isFailure)
+        assertTrue(runCatching { NetEase.sessionPlaylist("""{"error":"denied"}""", 20) }.isFailure)
+    }
+
+    @Test fun playbackChecksGrantAndCdnBeforeHandingUrlToPlayer() {
+        fun reply(id: Int = 1, code: Int = 200, trial: Boolean = false, host: String = "cdn.music.126.net") =
+            """{"id":$id,"code":$code,"trial":$trial,"url":"http://$host/example?test=1"}"""
+        assertEquals("https://cdn.music.126.net/example?test=1", NetEase.sessionPlayback(reply(), 1))
+        listOf(reply(2), reply(code = 403), reply(trial = true), reply(host = "cdn.music.126.net.example.org"),
+            """{"id":1,"code":200,"url":null}""").forEach {
+            assertTrue(runCatching { NetEase.sessionPlayback(it, 1) }.isFailure)
+        }
+    }
 }
