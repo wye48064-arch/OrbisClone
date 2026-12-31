@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import com.wye.orbis.ui.components.OrbisDialog
+import com.wye.orbis.plugin.ui.PluginSourcesSection
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -212,86 +215,90 @@ fun AudioSourcesScreen(
                 }
             }
 
-            if (sources.isEmpty()) {
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                ) {
-                    Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(SurfaceElevated),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SfIcon(systemName = "music.note", contentDescription = null, tint = LabelSecondary, size = 26.dp)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text("还没有安装音源", color = LabelPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "从插件市场安装网易云音乐，或导入自定义音源。",
-                        color = LabelSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            val pluginSourceConfigs by app.container.pluginBridge.sourceConfigs.collectAsStateWithLifecycle(initialValue = emptyList())
+            val pluginNeteaseActive = pluginSourceConfigs.any { it.enabled && it.id == app.container.pluginBridge.netEaseSourceId }
+            val httpSources = if (pluginNeteaseActive) sources.filterNot { it.id == NetEase.ID } else sources
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .frostedScroll()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 8.dp),
+            ) {
+                item(key = "meilox_plugin_section") {
+                    com.wye.orbis.plugin.ui.PluginSourcesSection(
+                        onBanner = { msg, isErr -> banner = msg; bannerIsError = isErr },
                     )
-                    TextButton({ showMethodDialog = true }) { Text("打开插件市场") }
-                    Spacer(Modifier.height(24.dp))
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .frostedScroll()
-                        .padding(horizontal = 20.dp)
-                        .padding(top = 8.dp, bottom = 32.dp),
-                ) {
+                    Spacer(Modifier.height(22.dp))
                     Text(
-                        text = "已安装 ${sources.size} 个音源 · 关闭开关可临时停用",
+                        text = "JSON 音源（${httpSources.size}）· 关闭开关可临时停用",
                         color = LabelSecondary,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 10.dp),
                     )
-                    sources.forEach { source ->
-                        SourceRow(
-                            source = source,
-                            onToggle = { enabled ->
-                                scope.launch {
-                                    store.setEnabled(source.id, enabled)
-                                    app.container.musicRepository.account.check(store.snapshot())
-                                }
-                            },
-                            onDelete = {
-                                if (source.id == NetEase.ID) pending = CloudAction.Remove
-                                else scope.launch {
-                                    store.delete(source.id)
-                                    app.container.musicRepository.account.check(store.snapshot())
-                                    bannerIsError = false
-                                    banner = "已删除音源：${source.name}"
-                                }
-                            },
-                        )
-                        if (source.enabled) {
-                            if (source.id == NetEase.ID) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton({ cloud(CloudAction.Sync) }, Modifier.weight(1f)) {
-                                        Text(library?.let { "${it.name} · 同步歌单" } ?: "登录网易云音乐并同步歌单",
-                                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    }
-                                    TextButton({ pending = CloudAction.Logout }) {
-                                        Text(if (library == null) "清除会话" else "退出登录", color = LabelSecondary)
-                                    }
-                                }
-                            } else if (source.oauth != null || source.qrLogin != null) {
-                                androidx.compose.material3.TextButton({ selectedAccount = source.id }) {
-                                    Text(if (signedIn == source.id) "已登录 · 管理账号" else "登录 · ${source.name}")
-                                }
-                            } else Text("此音源未提供登录接口", color = LabelSecondary, fontSize = 13.sp,
-                                modifier = Modifier.padding(10.dp))
+                }
+                if (httpSources.isEmpty()) {
+                    item(key = "json_empty_hint") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(SurfaceElevated)
+                                .padding(16.dp),
+                        ) {
+                            Text("尚未导入其它 JSON 音源", color = LabelPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            Text("可从插件市场安装网易云音乐，或导入自定义 JSON 音源。", color = LabelSecondary, fontSize = 12.sp)
+                            Spacer(Modifier.height(6.dp))
+                            TextButton({ showMethodDialog = true }) { Text("打开导入菜单") }
                         }
-                        Spacer(Modifier.height(10.dp))
+                    }
+                } else {
+                    items(httpSources, key = { it.id }) { source ->
+                        Column(Modifier.fillMaxWidth()) {
+                            SourceRow(
+                                source = source,
+                                onToggle = { enabled ->
+                                    scope.launch {
+                                        store.setEnabled(source.id, enabled)
+                                        app.container.musicRepository.account.check(store.snapshot())
+                                    }
+                                },
+                                onDelete = {
+                                    if (source.id == NetEase.ID) pending = CloudAction.Remove
+                                    else scope.launch {
+                                        store.delete(source.id)
+                                        app.container.musicRepository.account.check(store.snapshot())
+                                        bannerIsError = false
+                                        banner = "已删除音源：${source.name}"
+                                    }
+                                },
+                            )
+                            if (source.enabled) {
+                                if (source.id == NetEase.ID) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton({ cloud(CloudAction.Sync) }, Modifier.weight(1f)) {
+                                            Text(library?.let { "${it.name} · 同步歌单" } ?: "登录网易云音乐并同步歌单",
+                                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        }
+                                        TextButton({ pending = CloudAction.Logout }) {
+                                            Text(if (library == null) "清除会话" else "退出登录", color = LabelSecondary)
+                                        }
+                                    }
+                                } else if (source.oauth != null || source.qrLogin != null) {
+                                    androidx.compose.material3.TextButton({ selectedAccount = source.id }) {
+                                        Text(if (signedIn == source.id) "已登录 · 管理账号" else "登录 · ${source.name}")
+                                    }
+                                } else Text("此音源未提供登录接口", color = LabelSecondary, fontSize = 13.sp,
+                                    modifier = Modifier.padding(10.dp))
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
                     }
                 }
+                item(key = "bottom_space") { Spacer(Modifier.height(32.dp)) }
             }
         }
     }

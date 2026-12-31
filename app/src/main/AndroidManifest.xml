@@ -64,6 +64,13 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- MeiloX .meisource 插件 QuickJS 隔离沙箱（独立进程 + isolatedProcess，无宿主权限） -->
+        <service
+            android:name="com.ljyh.mei.source.script.QuickJsEngineService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":source_sandbox" />
+
         <!-- 崩溃日志页：独立进程，主进程崩溃退出后仍能显示堆栈 -->
         <activity
             android:name=".CrashActivity"

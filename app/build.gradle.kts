@@ -29,6 +29,12 @@ android {
 
     buildFeatures {
         compose = true
+        aidl = true
+        buildConfig = true
+    }
+
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     compileOptions {
@@ -92,6 +98,17 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     // 音库后台播放：MediaSessionService 通知栏 / 锁屏控制
     implementation(libs.androidx.media3.session)
+    // MeiloX .meisource 插件体系：QuickJS 隔离沙箱 / WebKit MultiProfile / 网易云原生 SDK / URS SM4
+    implementation("io.github.dokar3:quickjs-kt:1.1.4")
+    implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
+    implementation("com.github.luben:zstd-jni:1.6.0-3")
+    implementation("com.jakewharton.timber:timber:5.0.1")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0") {
+        exclude(group = "com.google.guava", module = "guava")
+    }
+    implementation("com.google.guava:guava:33.4.0-android")
     debugImplementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

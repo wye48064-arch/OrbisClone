@@ -36,8 +36,13 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     private val container = (app as OrbisApplication).container
     private val repository = container.musicRepository
 
-    val sources: StateFlow<List<MusicSourceConfig>> = container.musicSourceStore.sources
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val sources: StateFlow<List<MusicSourceConfig>> = kotlinx.coroutines.flow.combine(
+        container.musicSourceStore.sources,
+        container.pluginBridge.sourceConfigs,
+    ) { base, plugins ->
+        val hideBuiltin = plugins.any { it.enabled && it.id == container.pluginBridge.netEaseSourceId }
+        (plugins + base.filterNot { it.id == NetEase.ID && hideBuiltin }).distinctBy { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val account = repository.account
     val personal = container.musicSourceStore.personal.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -61,11 +66,13 @@ class AudioViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
 
     init {
-        // 音源导入 / 启用 / 删除后自动重新拉取首页与歌单
+        container.pluginHost.ensureStartedAsync()
+        // 音源导入 / 启用 / 删除后自动重新拉取首页与歌单（同时合并插件来源变化）
         viewModelScope.launch {
-            combine(container.musicSourceStore.sources, container.musicSourceStore.selected,
-                container.musicLibraryStore.localTracks, account.signedIn) { configs, id, local, login ->
-                account.check(configs)
+            combine(sources, container.musicSourceStore.selected,
+                container.musicLibraryStore.localTracks, account.signedIn,
+                container.pluginBridge.accountEpoch) { configs, id, local, login, _ ->
+                account.check(configs.filterNot { it.baseUrl.startsWith("meisource://") })
                 Triple(configs.filter { it.enabled && (id.isEmpty() || it.id == id) }, id to local, login)
             }.distinctUntilChanged().collectLatest {
                 _home.value = emptyHome

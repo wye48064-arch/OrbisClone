@@ -30,7 +30,10 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-class OrbisApplication : Application() {
+class OrbisApplication : Application(), coil.ImageLoaderFactory {
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .components { add(com.ljyh.mei.source.script.SourceArtworkRegistry.interceptor) }
+        .build()
     lateinit var container: AppContainer
         private set
 
@@ -40,6 +43,8 @@ class OrbisApplication : Application() {
 
     override fun attachBaseContext(base: Context?) {
         super.attachBaseContext(base)
+        // QuickJS 隔离沙箱进程（isolatedProcess）：绝不装崩溃页、绝不初始化宿主容器或 WebView 后缀
+        if (isSourceSandboxProcess()) return
         // 最早时机装崩溃处理器：Application.onCreate / ContentProvider / 播放器原生初始化前就能兜住
         if (!isCrashProcess() && !getProcessName().endsWith(":netease")) {
             installCrashHandler()
@@ -48,6 +53,8 @@ class OrbisApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // QuickJS 隔离沙箱进程：不读取宿主文件、不弹 Activity，直接返回
+        if (isSourceSandboxProcess()) return
         // 崩溃展示页跑在 :crash 独立进程，这个进程里不做任何初始化
         if (isCrashProcess()) return
         if (getProcessName().endsWith(":netease")) {
@@ -154,6 +161,11 @@ class OrbisApplication : Application() {
 
     private fun isCrashProcess(): Boolean = currentProcessName()?.endsWith(":crash") == true
 
+    private fun isSourceSandboxProcess(): Boolean {
+        if (runCatching { Process.isIsolated() }.getOrDefault(false)) return true
+        return currentProcessName()?.endsWith(":source_sandbox") == true
+    }
+
     private fun currentProcessName(): String? = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             Application.getProcessName()
@@ -198,7 +210,11 @@ class AppContainer(context: Context) {
     /** 音库：用户导入音源 / 本地记录 / 仓库 / 全局播放器（ExoPlayer + 队列 + MediaSession） */
     val musicSourceStore: MusicSourceStore = MusicSourceStore(appContext)
     val musicLibraryStore: MusicLibraryStore = MusicLibraryStore(appContext)
-    val musicRepository: MusicRepository = MusicRepository(musicLibraryStore, musicSourceStore, okHttpClient)
+    val pluginHost: com.wye.orbis.plugin.OrbisPluginHost by lazy { com.wye.orbis.plugin.OrbisPluginHost(appContext) }
+    val pluginBridge: com.wye.orbis.plugin.PluginMusicBridge by lazy { com.wye.orbis.plugin.PluginMusicBridge(pluginHost) }
+    val musicRepository: MusicRepository by lazy {
+        MusicRepository(musicLibraryStore, musicSourceStore, okHttpClient).apply { pluginBridge = this@AppContainer.pluginBridge }
+    }
     private val playbackState = androidx.compose.runtime.mutableStateOf<MusicPlayback?>(null)
     private var musicPlaybackInstance: MusicPlayback?
         get() = playbackState.value

@@ -130,6 +130,7 @@ import com.wye.orbis.data.video.VideoSourceIds
 import com.wye.orbis.data.video.WatchProgress
 import com.wye.orbis.data.video.imageUrl
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
+import com.wye.orbis.ui.components.liquid.orbisBarViewport
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.PureBlack
@@ -468,7 +469,7 @@ fun VideoScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .nestedScroll(barLink).headerEdge {
+                                .nestedScroll(barLink).orbisBarViewport(barLink, "Video", listState).headerEdge {
                                     if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE
                                 },
                         ) {

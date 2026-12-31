@@ -29,6 +29,7 @@ import com.wye.orbis.data.books.*
 import com.wye.orbis.ui.components.*
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
 import com.wye.orbis.ui.components.liquid.orbisBarScroll
+import com.wye.orbis.ui.components.liquid.orbisBarViewport
 import com.wye.orbis.ui.components.liquid.rememberOrbisPageScrollState
 import com.wye.orbis.ui.theme.*
 import io.github.neoruaa.glasmio.icons.SfIcon
@@ -136,6 +137,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                         Modifier
                             .fillMaxWidth()
                             .orbisBarScroll(barLink, emptyScrollState)
+                            .orbisBarViewport(barLink, "Books", emptyScrollState)
                             .padding(bottom = 100.dp),
                     ) {
                         Column(
@@ -179,7 +181,7 @@ fun BooksScreen(barLink: OrbisBarScrollLink, onOpenSettings: () -> Unit, onRead:
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 180.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.weight(1f).nestedScroll(barLink).scrollEdge {
+                    modifier = Modifier.weight(1f).nestedScroll(barLink).orbisBarViewport(barLink, "Books", state).scrollEdge {
                         if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset else Int.MAX_VALUE
                     },
                 ) {

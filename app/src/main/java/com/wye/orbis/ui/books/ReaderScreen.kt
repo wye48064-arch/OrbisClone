@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,8 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,7 +45,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit) {
     var book by remember(id) { mutableStateOf<Book?>(null) }
     var error by remember { mutableStateOf(false) }
     LaunchedEffect(id) {
-        book = library.shelf().firstOrNull { it.id == id }
+        book = library.bookById(id) ?: library.shelf().firstOrNull { it.id == id }
         error = book == null
     }
     Box(Modifier.fillMaxSize().background(PureBlack), contentAlignment = Alignment.Center) {
@@ -98,10 +103,25 @@ private fun ReadingPages(book: Book, library: BookLibrary, onBack: () -> Unit) {
         }
     }
     val measurer = rememberTextMeasurer()
-    BackHandler { if (panel.isNotEmpty()) panel = "" else onBack() }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val dotPx = with(density) { 1.95.dp.toPx() }
+    fun exitReading() {
+        if (panel.isNotEmpty()) { panel = ""; return }
+        if (ReadingParticleTransition.active) return
+        ReadingParticleTransition.exit(
+            appContext = context.applicationContext,
+            bookId = book.id,
+            coverFile = book.cover,
+            title = book.title,
+            dotSizePx = dotPx,
+            onBackToDetail = onBack,
+        )
+    }
+    BackHandler { exitReading() }
     Column(Modifier.fillMaxSize().background(paper).systemBarsPadding().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (controls) TextButton(onBack) { Text("书架", color = SystemBlue) }
+            if (controls) TextButton({ exitReading() }) { Text("书架", color = SystemBlue) }
             Text(book.chapters[chapter], color = ink.copy(alpha = 0.68f), fontSize = 13.sp,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (controls) TextButton({ panel = "书签" }) { Text("书签", color = SystemBlue) }
@@ -145,7 +165,40 @@ private fun ReadingPages(book: Book, library: BookLibrary, onBack: () -> Unit) {
                 }
             }
             val text = body.substring(start, end).trimEnd('\n')
+            val lineHeightPx = with(density) { (size + spacing).sp.toPx() }
+            val layoutInfo: androidx.compose.ui.text.TextLayoutResult? = remember(text, style, width) {
+                if (text.isBlank() || width <= 0) null
+                else runCatching { measurer.measure(AnnotatedString(text), style = style, constraints = Constraints(maxWidth = width)) }.getOrNull()
+            }
+            var lastReportedKey by remember { mutableIntStateOf(0) }
             Box(Modifier.fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    val key = b.hashCode() * 31 + (layoutInfo?.lineCount ?: 0) * 7 + text.hashCode()
+                    if (key != lastReportedKey) {
+                        lastReportedKey = key
+                        val lines = layoutInfo?.let { res ->
+                            (0 until minOf(res.lineCount, 48)).map { i ->
+                                androidx.compose.ui.geometry.Rect(
+                                    b.left + res.getLineLeft(i),
+                                    b.top + res.getLineTop(i),
+                                    b.left + res.getLineRight(i),
+                                    b.top + res.getLineBottom(i),
+                                )
+                            }
+                        }.orEmpty()
+                        ReadingParticleTransition.reportReaderGeometry(b, lines, lineHeightPx)
+                    }
+                }
+                .pointerInput(chapter, page, panel.isEmpty()) {
+                    var totalDy = 0f
+                    detectVerticalDragGestures(onDragStart = { totalDy = 0f }, onDragEnd = {
+                        if (totalDy > 110.dp.toPx() && panel.isEmpty()) exitReading()
+                    }) { change, dy ->
+                        totalDy += dy
+                        if (totalDy > 0f) change.consume()
+                    }
+                }
                 .pointerInput(chapter, page, pages) {
                     detectTapGestures { pos ->
                         when {
@@ -166,7 +219,9 @@ private fun ReadingPages(book: Book, library: BookLibrary, onBack: () -> Unit) {
                     slideInHorizontally(tween(200)) { it * sign } togetherWith
                         slideOutHorizontally(tween(200)) { -it * sign }
                 }, label = "readingPage") { (_, pageText) ->
-                    Text(pageText, Modifier.fillMaxSize().background(paper), style = style)
+                    Text(pageText, Modifier.fillMaxSize().background(paper).graphicsLayer {
+                        alpha = ReadingParticleTransition.readerTextAlpha
+                    }, style = style)
                 }
             }
             if (panel.isNotEmpty()) {

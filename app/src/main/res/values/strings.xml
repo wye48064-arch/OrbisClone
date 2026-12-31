@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">Orbis</string>
+
+    <!-- MeiloX plugin source strings (GPL-3.0) -->
+    <string name="source_market_partial">Some plugins could not be loaded.</string>
+    <string name="source_notice_check_partial">Couldn’t check some sources for updates.</string>
+    <string name="source_notice_defer_update">Sources in use will update on the next launch.</string>
+    <string name="source_notice_incomplete_install">Some sources didn’t finish installing. Import them again.</string>
+    <string name="source_notice_market_unreachable">Couldn’t reach the plugin market.</string>
+    <string name="source_notice_restore_failed">Couldn’t restore the default source. Try again or import it from a file.</string>
+    <string name="source_notice_review_count">Updates awaiting confirmation: %1$d</string>
+    <string name="source_notice_up_to_date">Up to date</string>
+    <string name="source_notice_updated_count">Sources updated: %1$d</string>
 </resources>

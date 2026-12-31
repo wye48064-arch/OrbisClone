@@ -56,3 +56,22 @@
 -keep interface com.wye.orbis.data.video.TmdbApi { *; }
 -dontwarn okhttp3.**, okio.**, retrofit2.**, org.conscrypt.**, org.bouncycastle.**, org.openjsse.**
 -dontwarn javax.annotation.**, kotlinx.coroutines.**
+
+
+# MeiloX .meisource 插件运行时：QuickJS 沙箱 / AIDL / JNI 网易云壳 / Gson 模型 / SM4
+-keep class com.netease.** { *; }
+-keep interface com.netease.** { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
+-keep class com.dokar.quickjs.** { *; }
+-keep class com.ljyh.mei.** { *; }
+-keep class org.bouncycastle.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn com.google.common.**
+-dontwarn com.google.errorprone.**
+-dontwarn org.checkerframework.**
+-dontwarn org.jspecify.**
+-dontwarn java.awt.**
+-keep interface * {
+    void success(...);
+    void failure(...);
+}

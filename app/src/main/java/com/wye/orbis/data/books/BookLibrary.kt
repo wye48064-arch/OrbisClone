@@ -202,8 +202,26 @@ class BookLibrary(context: Context) {
             File(dir, "cover").takeIf { it.isFile })
     }
 
+    private fun hiddenIds(): MutableSet<String> = prefs.getStringSet("hidden_shelf", emptySet()).orEmpty().toMutableSet()
+
+    fun isHiddenOnShelf(id: String): Boolean = id in hiddenIds()
+
+    /** Soft shelf removal: hides from shelf without deleting the user's imported book files. */
+    fun setHiddenOnShelf(id: String, hidden: Boolean) {
+        val set = hiddenIds()
+        if (hidden) set.add(id) else set.remove(id)
+        prefs.edit().putStringSet("hidden_shelf", set).apply()
+    }
+
+    suspend fun bookById(id: String): Book? = withContext(Dispatchers.IO) {
+        val dir = File(root, id)
+        if (!dir.isDirectory || !File(dir, "index.json").isFile) null
+        else runCatching { readBook(dir) }.getOrNull()
+    }
+
     suspend fun shelf() = withContext(Dispatchers.IO) {
-        root.listFiles().orEmpty().sortedByDescending { it.lastModified() }.mapNotNull { runCatching { readBook(it) }.getOrNull() }
+        val hidden = hiddenIds()
+        root.listFiles().orEmpty().filter { it.name !in hidden }.sortedByDescending { it.lastModified() }.mapNotNull { runCatching { readBook(it) }.getOrNull() }
             .sortedByDescending { prefs.getLong("read:"+it.id, 0) }
     }
 

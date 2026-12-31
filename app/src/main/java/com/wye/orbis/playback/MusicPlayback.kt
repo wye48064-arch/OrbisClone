@@ -29,6 +29,11 @@ class MusicPlayback(
     libraryStore: MusicLibraryStore,
 ) {
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+        .setMediaSourceFactory(
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                PluginAwareDataSourceFactory(context.applicationContext),
+            ),
+        )
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -87,5 +92,64 @@ class MusicPlayback(
     fun playSingle(track: MusicTrack, queue: List<MusicTrack> = listOf(track)) {
         val index = queue.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
         playQueue(queue.ifEmpty { listOf(track) }, index)
+    }
+}
+
+
+/** 仅拦截插件播放句柄（mei-source://），其它普通 http/file/content 仍走 Media3 默认 DefaultDataSource。 */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class PluginAwareDataSourceFactory(context: Context) : androidx.media3.datasource.DataSource.Factory {
+    private val appContext = context.applicationContext
+    override fun createDataSource(): androidx.media3.datasource.DataSource = PluginAwareDataSource(
+        appContext,
+        androidx.media3.datasource.DefaultDataSource.Factory(appContext).createDataSource(),
+        com.ljyh.mei.source.script.ScriptAudioDataSource.Factory(appContext).createDataSource(),
+    )
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class PluginAwareDataSource(
+    private val context: Context,
+    private val fallback: androidx.media3.datasource.DataSource,
+    private val plugin: com.ljyh.mei.source.script.ScriptAudioDataSource,
+) : androidx.media3.datasource.DataSource {
+    @Volatile private var current: androidx.media3.datasource.DataSource? = null
+
+    override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+        val isPlugin = dataSpec.uri.scheme.equals("mei-source", ignoreCase = true) ||
+            runCatching { com.ljyh.mei.source.script.ScriptAudioDataSource.accepts(dataSpec.uri) }.getOrDefault(false)
+        val target = if (isPlugin) plugin else fallback
+        current = target
+        try {
+            return target.open(dataSpec)
+        } catch (t: Throwable) {
+            current = null
+            runCatching { target.close() }
+            throw t
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        (current ?: fallback).read(buffer, offset, length)
+
+    override fun getUri(): android.net.Uri? = current?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        current?.responseHeaders ?: emptyMap()
+
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+        fallback.addTransferListener(transferListener)
+        plugin.addTransferListener(transferListener)
+    }
+
+    override fun close() {
+        val active = current
+        current = null
+        if (active != null) {
+            runCatching { active.close() }
+        } else {
+            runCatching { plugin.close() }
+            runCatching { fallback.close() }
+        }
     }
 }

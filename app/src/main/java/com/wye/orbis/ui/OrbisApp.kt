@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -69,6 +70,9 @@ import com.wye.orbis.ui.audio.AudioScreen
 import com.wye.orbis.ui.audio.AudioSourcesScreen
 import com.wye.orbis.ui.audio.MusicPlayerScreen
 import com.wye.orbis.ui.books.BooksScreen
+import com.wye.orbis.ui.books.BookDetailScreen
+import com.wye.orbis.ui.books.ReadingParticleTransition
+import com.wye.orbis.ui.books.ReadingParticleOverlay
 import com.wye.orbis.ui.components.liquid.OrbisLiquidBottomBar
 import com.wye.orbis.ui.components.liquid.rememberOrbisBarScrollLink
 import com.wye.orbis.ui.home.HomeScreen
@@ -167,12 +171,21 @@ fun OrbisApp() {
     LaunchedEffect(currentRoute, currentTab, darkHome, windowView, playerVisible) {
         if (currentRoute != Routes.VIDEO_PLAYER) {
             val window = (uiContext as? android.app.Activity)?.window ?: return@LaunchedEffect
+            val onBookRoute = currentRoute?.startsWith("book/") == true
             androidx.core.view.WindowCompat.getInsetsController(window, windowView)
-                .isAppearanceLightStatusBars = !darkHome && currentTab != OrbisTab.Video && !playerVisible && currentRoute != Routes.VIDEO_DETAIL && currentRoute?.startsWith("reader/") != true
+                .isAppearanceLightStatusBars = if (onBookRoute) !darkHome else (!darkHome && currentTab != OrbisTab.Video && !playerVisible && currentRoute != Routes.VIDEO_DETAIL && currentRoute?.startsWith("reader/") != true)
         }
     }
     val barLink = rememberOrbisBarScrollLink()
-    LaunchedEffect(currentRoute, selectedTab) { barLink.expand() }
+    SideEffect {
+        barLink.activeScope = currentTab?.name
+        barLink.featureEnabled = showBottomBar && appearance.compactBar && !playerVisible
+    }
+    // Only force expand when leaving tab roots or opening a full-screen player / disabling compact;
+    // switching between tabs preserves the compact shape just like MeiloX.
+    LaunchedEffect(currentRoute, showBottomBar, appearance.compactBar, playerVisible) {
+        if (!showBottomBar || !appearance.compactBar || playerVisible) barLink.expand()
+    }
 
     val miniPlayback = app.container.currentMusicPlayback()
     val readingOrWatching = when {
@@ -182,16 +195,10 @@ fun OrbisApp() {
     val allowMini = currentRoute != Routes.VIDEO_PLAYER &&
         !(appearance.hideMiniInLibraries && readingOrWatching)
     val hasTrack = miniPlayback?.queueManager?.currentTrack?.collectAsStateWithLifecycle()?.value != null && allowMini
-    val compact = animateFloatAsState(
-        targetValue = if (showBottomBar && hasTrack && appearance.compactBar && barLink.compact) 1f else 0f,
-        animationSpec = spring(dampingRatio = .88f, stiffness = 420f), label = "navigation"
-    )
-    val shrink = animateFloatAsState(
-        targetValue = if (showBottomBar && !hasTrack && appearance.compactBar && barLink.compact) 1f else 0f,
-        animationSpec = spring(dampingRatio = .86f, stiffness = 390f), label = "navigationScale"
-    )
+    // MeiloX native spring drives compactProgress for every tab, with or without a playing track.
+    val compact = barLink.compactProgress
 
-    Box(Modifier.fillMaxSize().background(PureBlack)) {
+    Box(Modifier.fillMaxSize().nestedScroll(barLink.rootConnection).background(PureBlack)) {
     CompositionLocalProvider(LocalOrbisBackdropRegistry provides backdropRegistry) {
         NavHost(
             navController = navController,
@@ -199,24 +206,40 @@ fun OrbisApp() {
             modifier = Modifier.fillMaxSize(),
             // iOS 式不透明水平推入推出：320ms FastOutSlowIn，全程不改变任何页面透明度，避免两页叠影
             enterTransition = {
-                slideInHorizontally(
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                ) { fullWidth -> fullWidth }
+                if (initialState.destination.route?.startsWith("reader/") == true || targetState.destination.route?.startsWith("reader/") == true) {
+                    EnterTransition.None
+                } else {
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> fullWidth }
+                }
             },
             exitTransition = {
-                slideOutHorizontally(
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                ) { fullWidth -> -fullWidth / 3 }
+                if (initialState.destination.route?.startsWith("reader/") == true || targetState.destination.route?.startsWith("reader/") == true) {
+                    ExitTransition.None
+                } else {
+                    slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> -fullWidth / 3 }
+                }
             },
             popEnterTransition = {
-                slideInHorizontally(
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                ) { fullWidth -> -fullWidth / 3 }
+                if (initialState.destination.route?.startsWith("reader/") == true || targetState.destination.route?.startsWith("reader/") == true) {
+                    EnterTransition.None
+                } else {
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> -fullWidth / 3 }
+                }
             },
             popExitTransition = {
-                slideOutHorizontally(
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                ) { fullWidth -> fullWidth }
+                if (initialState.destination.route?.startsWith("reader/") == true || targetState.destination.route?.startsWith("reader/") == true) {
+                    ExitTransition.None
+                } else {
+                    slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> fullWidth }
+                }
             },
         ) {
             composable(OrbisTab.Home.route) {
@@ -278,6 +301,11 @@ fun OrbisApp() {
                                                 onMusic = { openPlayer() },
                                                 onDetail = { navController.navigate(Routes.videoDetail(it)) },
                                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                                onOpenBook = { id, auto ->
+                                                    if (!ReadingParticleTransition.active) {
+                                                        navController.navigate(Routes.bookDetail(id, auto))
+                                                    }
+                                                },
                                             )
                                             OrbisTab.Books -> BooksScreen(
                                                 onRead = { navController.navigate("reader/$it") },
@@ -320,8 +348,38 @@ fun OrbisApp() {
                 }
                 BackHandler(enabled = selectedTab != OrbisTab.Home) { selectTab(OrbisTab.Home) }
             }
+            composable(Routes.BOOK_DETAIL) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                BookDetailScreen(
+                    id = id,
+                    autoPlay = false,
+                    onBack = { if (!ReadingParticleTransition.active) navController.popBackStack() },
+                    onNavigateToReader = { bookId -> navController.navigate("reader/$bookId") },
+                )
+            }
+            composable(Routes.BOOK_DETAIL_AUTO) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                BookDetailScreen(
+                    id = id,
+                    autoPlay = true,
+                    onBack = { if (!ReadingParticleTransition.active) navController.popBackStack() },
+                    onNavigateToReader = { bookId -> navController.navigate("reader/$bookId") },
+                )
+            }
             composable("reader/{id}") { entry ->
-                OrbisPalette(true) { ReaderScreen(entry.arguments?.getString("id").orEmpty()) { navController.popBackStack() } }
+                val id = entry.arguments?.getString("id").orEmpty()
+                OrbisPalette(true) {
+                    ReaderScreen(id) {
+                        val prevRoute = navController.previousBackStackEntry?.destination?.route
+                        if (prevRoute != null && prevRoute.startsWith("book/")) {
+                            navController.popBackStack()
+                        } else {
+                            navController.navigate(Routes.bookDetail(id)) {
+                                popUpTo("reader/{id}") { inclusive = true }
+                            }
+                        }
+                    }
+                }
             }
 
             composable(Routes.SEARCH) {
@@ -536,7 +594,7 @@ fun OrbisApp() {
                     },
                     onExpand = { barLink.expand() },
                     compactProgress = compact,
-                    shrinkProgress = shrink,
+                    hintProgress = barLink.hintProgress,
                 )
             }
         }
@@ -570,6 +628,14 @@ fun OrbisApp() {
                 onCollection = { kind, id -> navController.navigate(Routes.audioCollection(kind, id)) },
             )
         }
+    }
+    // Root-level particle overlay ("字落成页"): shared progress for enter (0->1) and exit (1->0),
+    // only used on entering/exiting reading. Above all page layers; draw-only invalidation.
+    Box(Modifier.align(Alignment.TopStart).zIndex(100f)) { ReadingParticleOverlay() }
+    run {
+        val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.wye.orbis.OrbisApplication
+        val pluginHost = androidx.compose.runtime.remember { appCtx.container.pluginHost }
+        com.wye.orbis.plugin.ui.PluginEffectHost(pluginHost)
     }
     }
 }

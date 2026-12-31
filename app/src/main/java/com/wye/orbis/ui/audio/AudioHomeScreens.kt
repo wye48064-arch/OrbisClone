@@ -63,6 +63,7 @@ import com.wye.orbis.data.audio.MusicPlaylist
 import com.wye.orbis.data.audio.MusicTrack
 
 import com.wye.orbis.ui.components.liquid.OrbisBarScrollLink
+import com.wye.orbis.ui.components.liquid.orbisBarViewport
 import com.wye.orbis.ui.theme.LabelPrimary
 import com.wye.orbis.ui.theme.LabelSecondary
 import com.wye.orbis.ui.theme.Separator
@@ -94,7 +95,7 @@ fun RecommendedPage(
     val selected by vm.selected.collectAsStateWithLifecycle()
     val enabledCount = sources.count { it.enabled && (selected.isEmpty() || it.id == selected) }
 
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).orbisBarViewport(barLink, "Audio", list), state = list,
         contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
         item("heading") { MusicHeading("首页") }
         item("feed") {
@@ -252,7 +253,7 @@ fun ExplorePage(
     val home by vm.home.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
     androidx.compose.runtime.LaunchedEffect(state.query) { if (state.query.isNotBlank()) list.scrollToItem(0) }
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).orbisBarViewport(barLink, "Audio", list), state = list,
         contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
         item("heading") { MusicHeading("发现") }
         item(key = "search") {
@@ -378,7 +379,7 @@ fun LibraryPage(
     var tab by rememberSaveable { mutableStateOf(0) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val tracks = when (tab) { 1 -> liked; 2 -> recents; 3 -> local; else -> emptyList() }
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink), state = list,
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(barLink).orbisBarViewport(barLink, "Audio", list), state = list,
         contentPadding = PaddingValues(top = inset, bottom = 164.dp)) {
         item("heading") { MusicHeading("媒体库") }
         item(key = "account") {

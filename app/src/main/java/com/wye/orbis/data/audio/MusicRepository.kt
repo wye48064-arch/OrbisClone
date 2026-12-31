@@ -2,6 +2,7 @@ package com.wye.orbis.data.audio
 
 import okhttp3.OkHttpClient
 import com.wye.netease.NetEase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -27,12 +28,18 @@ class MusicRepository(
     private val sourceStore: MusicSourceStore,
     private val client: OkHttpClient,
 ) {
+    var pluginBridge: com.wye.orbis.plugin.PluginMusicBridge? = null
     val lyrics = LyricRepository { track -> fetchLyricsRaw(track) }
 
-    private suspend fun enabledSources(): List<MusicSourceConfig> =
-        sourceStore.selected.first().let { choice ->
-            sourceStore.snapshot().filter { it.enabled && (choice.isEmpty() || it.id == choice) }
+    private suspend fun enabledSources(): List<MusicSourceConfig> {
+        val bridge = pluginBridge
+        val plugins = bridge?.ensureReadyForRepository().orEmpty()
+        val neteasePluginActive = bridge != null && plugins.any { it.enabled && it.id == bridge.netEaseSourceId }
+        val base = sourceStore.snapshot().filterNot { it.id == NetEase.ID && neteasePluginActive }
+        return sourceStore.selected.first().let { choice ->
+            (plugins + base).filter { it.enabled && (choice.isEmpty() || it.id == choice) }
         }
+    }
 
     private suspend fun configFor(sourceId: String?): MusicSourceConfig? {
         if (sourceId == null) return null
@@ -45,11 +52,18 @@ class MusicRepository(
     suspend fun loadHome(): MusicHome {
         val choice = sourceStore.selected.first()
         val local = if (choice.isEmpty() || choice == LOCAL_MUSIC) localAlbums(library.localTracks.first()) else emptyList()
-        val sources = enabledSources()
-        val remote = if (sources.isEmpty()) emptyList() else
-            aggregateMusicSources(sources) { apiFor(it).playlists() }.getOrNull().orEmpty()
-        val playlists = (remote + local).distinctBy { it.id }
-        val tracks = playlists.flatMap { it.tracks }.distinctBy { it.id }
+        val allSources = enabledSources()
+        val bridge = pluginBridge
+        val pluginSources = allSources.filter { bridge?.isPluginSourceId(it.id) == true }
+        val jsonSources = allSources.filterNot { bridge?.isPluginSourceId(it.id) == true }
+        val remote = if (jsonSources.isEmpty()) emptyList() else
+            aggregateMusicSources(jsonSources) { apiFor(it).playlists() }.getOrNull().orEmpty()
+        val pluginData = if (bridge != null && pluginSources.isNotEmpty()) {
+            try { bridge.loadHomeData(pluginSources) } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (error: Throwable) {
+            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error; Pair(emptyList(), emptyList()) }
+        } else Pair(emptyList(), emptyList())
+        val playlists = (pluginData.first + remote + local).distinctBy { it.id }
+        val tracks = (pluginData.second + pluginData.first.flatMap { it.tracks } + remote.flatMap { it.tracks }).distinctBy { it.id }
         return MusicHome(playlists, tracks.take(6), tracks.drop(6).take(10), emptyList(), playlists.isEmpty())
     }
 
@@ -62,9 +76,13 @@ class MusicRepository(
         } else emptyList()
         val enabled = enabledSources()
         if (enabled.isEmpty()) return Result.success(local)
-        val remote = aggregateMusicSources(enabled) { apiFor(it).search(q) }
-        if (remote.isFailure && local.isEmpty()) return remote
-        return Result.success((local + remote.getOrNull().orEmpty()).distinctBy { it.id })
+        val bridge = pluginBridge
+        val pluginSources = enabled.filter { bridge?.isPluginSourceId(it.id) == true }
+        val jsonSources = enabled.filterNot { bridge?.isPluginSourceId(it.id) == true }
+        val remote = if (jsonSources.isEmpty()) Result.success(emptyList()) else aggregateMusicSources(jsonSources) { apiFor(it).search(q) }
+        val pluginList = if (bridge != null && pluginSources.isNotEmpty()) bridge.search(pluginSources, q).getOrNull().orEmpty() else emptyList()
+        if (remote.isFailure && local.isEmpty() && pluginList.isEmpty()) return remote
+        return Result.success((local + pluginList + remote.getOrNull().orEmpty()).distinctBy { it.id })
     }
 
     suspend fun publicPicks(id: String) = withContext(Dispatchers.IO) {
@@ -74,6 +92,10 @@ class MusicRepository(
     }
 
     suspend fun loadCollection(kind: String, id: String): MusicPlaylist? {
+        val bridge = pluginBridge
+        if (bridge != null && bridge.isPluginPlaylistId(id)) {
+            return bridge.loadPlaylistByEncodedId(id)
+        }
         if (kind == "artist" || kind == "album") {
             val hits = search(id).getOrNull().orEmpty().filter {
                 (if (kind == "artist") it.artist else it.album).equals(id, ignoreCase = true)
@@ -100,6 +122,10 @@ class MusicRepository(
         }
         if (track.isPlaceholder) {
             return Result.failure(IllegalStateException("当前为占位示例歌曲，尚未导入可用音源，无法获取播放地址"))
+        }
+        val bridge = pluginBridge
+        if (bridge != null && bridge.isPluginTrack(track)) {
+            return bridge.resolvePlayUrl(track, quality)
         }
         val cfg = configFor(track.sourceId)
             ?: return Result.failure(IllegalStateException("该歌曲所属音源未导入或已停用"))
@@ -130,6 +156,11 @@ class MusicRepository(
 
     private suspend fun fetchLyricsRaw(track: MusicTrack): String? {
         if (track.isPlaceholder) return null
+        val bridge = pluginBridge
+        if (bridge != null && bridge.isPluginTrack(track)) {
+            return try { bridge.rawLyrics(track) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (error: Throwable) {
+            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error; null }
+        }
         val cfg = configFor(track.sourceId) ?: return null
         return withContext(Dispatchers.IO) { apiFor(cfg).lyrics(track).getOrNull() }
     }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="source_market_partial">部分插件暂时无法加载</string>
+    <string name="source_notice_check_partial">部分音源暂时无法检查更新</string>
+    <string name="source_notice_defer_update">正在使用的音源将在下次启动时更新</string>
+    <string name="source_notice_incomplete_install">部分音源安装未完成，可重新导入</string>
+    <string name="source_notice_market_unreachable">暂时无法连接音源市场</string>
+    <string name="source_notice_restore_failed">默认音源恢复失败，可重试或从文件导入</string>
+    <string name="source_notice_review_count">有 %1$d 个更新需要确认</string>
+    <string name="source_notice_up_to_date">已是最新版本</string>
+    <string name="source_notice_updated_count">已更新 %1$d 个音源</string>
+</resources>

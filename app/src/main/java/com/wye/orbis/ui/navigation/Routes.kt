@@ -57,6 +57,13 @@ object Routes {
     const val AUDIO_COLLECTION = "audio/collection/{$ARG_AUDIO_KIND}/{$ARG_AUDIO_ID}"
     const val AUDIO_LIST = "audio/list/{$ARG_AUDIO_KIND}"
 
+    /* ------------------------------ 书籍详情与阅读粒子路由 ------------------------------ */
+    const val BOOK_DETAIL = "book/{id}"
+    const val BOOK_DETAIL_AUTO = "book/{id}/auto"
+
+    fun bookDetail(id: String, auto: Boolean = false): String =
+        if (auto) "book/${Uri.encode(id)}/auto" else "book/${Uri.encode(id)}"
+
     fun audioCollection(kind: String, id: String): String =
         "audio/collection/$kind/${Uri.encode(id)}"
 
