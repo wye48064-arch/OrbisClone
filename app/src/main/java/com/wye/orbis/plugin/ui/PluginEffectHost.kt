@@ -172,7 +172,7 @@ internal fun PluginEffectHost(host: OrbisPluginHost) {
                 request.fail(SourceErrorCode.UNAVAILABLE)
             }
         } else if (request.effect.type == "sdk.call") {
-            val name = request.effect.parameters.get("name")?.asString
+            val name = request.effect.parameters.get("name")?.takeIf { it.isJsonPrimitive }?.let { p -> runCatching { p.asString }.getOrNull() }
             if (name == "netease.ursCaptcha") {
                 val activity = context.findActivityCompat() ?: run { request.fail(SourceErrorCode.UNAVAILABLE); return@LaunchedEffect }
                 try {
@@ -192,7 +192,7 @@ internal fun PluginEffectHost(host: OrbisPluginHost) {
 
     // 账号绑定验证码
     val captchaReq = pending?.takeIf {
-        it.effect.type == "sdk.call" && it.effect.parameters.get("name")?.asString == "netease.accountCaptcha"
+        it.effect.type == "sdk.call" && runCatching { it.effect.parameters.get("name")?.takeIf { p -> p.isJsonPrimitive }?.asString }.getOrNull() == "netease.accountCaptcha"
     }
     if (captchaReq != null) {
         key(captchaReq) { PluginAccountCaptchaDialog(captchaReq) }
@@ -254,18 +254,20 @@ private fun PluginAccountCaptchaDialog(request: SourcePlatformRequest) {
                             AndroidView(
                                 factory = { ctx ->
                                     AccountCaptchaWebView(ctx).apply {
-                                        loadChallenge(
-                                            namespace = "${request.scope.token}:$attempt:$width",
-                                            width = width,
-                                            onReady = { height -> challengeHeight = height.coerceIn(160, 320) },
-                                            onFailed = { failed = true },
-                                            onValidated = { request.finish(JsonPrimitive(it)) },
-                                        )
+                                        runCatching {
+                                            loadChallenge(
+                                                namespace = "${request.scope.token}:$attempt:$width",
+                                                width = width,
+                                                onReady = { height -> challengeHeight = height.coerceIn(160, 320) },
+                                                onFailed = { failed = true },
+                                                onValidated = { request.finish(JsonPrimitive(it)) },
+                                            )
+                                        }.onFailure { failed = true }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().requiredHeight(if (loading) 240.dp else challengeHeight.dp)
                                     .alpha(if (loading) 0f else 1f),
-                                onRelease = { it.closeChallenge() },
+                                onRelease = { view -> runCatching { view.closeChallenge() } },
                             )
                         }
                         if (loading) CircularProgressIndicator(Modifier.height(24.dp), color = SystemBlue, strokeWidth = 2.dp)
@@ -424,11 +426,13 @@ private fun PluginWebAuthContent(effects: SourcePlatformEffects, page: SourceWeb
                             page.fail(SourceErrorCode.UNAVAILABLE)
                             return@apply
                         }
-                        profile.serviceWorkerController.serviceWorkerWebSettings.apply {
-                            blockNetworkLoads = false
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            cacheMode = WebSettings.LOAD_DEFAULT
+                        runCatching {
+                            profile.serviceWorkerController.serviceWorkerWebSettings.apply {
+                                blockNetworkLoads = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                            }
                         }
                         val network = SourceWebTransport(page, profile.cookieManager)
                         val promptScope = CoroutineScope(coroutineScope.coroutineContext + SupervisorJob(coroutineScope.coroutineContext[Job]))
@@ -462,17 +466,27 @@ private fun PluginWebAuthContent(effects: SourcePlatformEffects, page: SourceWeb
                             canPanHorizontally = canScrollHorizontally(-1) || canScrollHorizontally(1)
                         }
                         val open: suspend (String, Boolean) -> Boolean = { value, gesture ->
-                            page.scope.ensureCurrent()
-                            val target = runCatching { page.recipe.checkedPageUrl(value, url) }.getOrNull()
-                            if (target != null) { loadUrl(target); true }
-                            else {
-                                val navigation = page.recipe.navigation(value, page.owner)
-                                val mapped = if (gesture && navigation != null) page.owner.navigate(navigation) else null
-                                if (mapped == null) false else {
+                            try {
+                                if (!page.isActive) {
+                                    false
+                                } else {
                                     page.scope.ensureCurrent()
-                                    loadUrl(page.recipe.checkedPageUrl(mapped))
-                                    true
+                                    val target = runCatching { page.recipe.checkedPageUrl(value, url) }.getOrNull()
+                                    if (target != null) { loadUrl(target); true }
+                                    else {
+                                        val navigation = page.recipe.navigation(value, page.owner)
+                                        val mapped = if (gesture && navigation != null) page.owner.navigate(navigation) else null
+                                        if (mapped == null) false else {
+                                            page.scope.ensureCurrent()
+                                            if (!page.isActive) false else {
+                                                loadUrl(page.recipe.checkedPageUrl(mapped))
+                                                true
+                                            }
+                                        }
+                                    }
                                 }
+                            } catch (_: Throwable) {
+                                false
                             }
                         }
                         val prompts = SourceWebPromptBridge(viewContext, page, network, promptScope, dark,
@@ -525,7 +539,12 @@ private fun PluginWebAuthContent(effects: SourcePlatformEffects, page: SourceWeb
                         }
                         webChromeClient = object : WebChromeClient() {
                             override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean =
-                                prompts.onPrompt(view, url, message, result)
+                                try {
+                                    prompts.onPrompt(view, url, message, result)
+                                } catch (_: Throwable) {
+                                    runCatching { result.cancel() }
+                                    true
+                                }
                             override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
                             override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
                             override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) {
@@ -550,17 +569,21 @@ private fun PluginWebAuthContent(effects: SourcePlatformEffects, page: SourceWeb
                         }
                         webView = this
                         val view = this
-                        page.attach {
-                            runCatching { fileCallback?.onReceiveValue(null) }
-                            fileCallback = null
-                            fileOrigin = null
-                            promptScope.cancel()
-                            network.close()
-                            prompts.close()
-                            view.stopLoading()
-                            view.webChromeClient = null
-                            view.destroy()
-                            if (page.browserProfileName == page.profileName) flushSourceWebProfile(profile)
+                        try {
+                            page.attach {
+                                runCatching { fileCallback?.onReceiveValue(null) }
+                                fileCallback = null
+                                fileOrigin = null
+                                runCatching { promptScope.cancel() }
+                                runCatching { network.close() }
+                                runCatching { prompts.close() }
+                                runCatching { view.stopLoading() }
+                                runCatching { view.webChromeClient = null }
+                                runCatching { view.destroy() }
+                                if (page.browserProfileName == page.profileName) runCatching { flushSourceWebProfile(profile) }
+                            }
+                        } catch (_: Throwable) {
+                            page.fail(SourceErrorCode.UNAVAILABLE)
                         }
                     }
                 },
@@ -588,13 +611,15 @@ private fun PluginWebAuthContent(effects: SourcePlatformEffects, page: SourceWeb
             withContext(Dispatchers.IO) { network.installCookies() }
             page.scope.ensureCurrent()
             initialized = true
-            if (neteaseAccountPage) {
-                view.loadUrl(page.recipe.url, mapOf("X-Requested-With" to "com.netease.cloudmusic"))
-            } else {
-                view.loadUrl(page.recipe.url)
+            if (page.isActive) {
+                if (neteaseAccountPage) {
+                    view.loadUrl(page.recipe.url, mapOf("X-Requested-With" to "com.netease.cloudmusic"))
+                } else {
+                    view.loadUrl(page.recipe.url)
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { page.fail(SourceErrorCode.PLUGIN) }
+        catch (_: Throwable) { runCatching { page.fail(SourceErrorCode.PLUGIN) } }
     }
-    DisposableEffect(page) { onDispose { page.dispose() } }
+    DisposableEffect(page) { onDispose { runCatching { page.dispose() } } }
 }

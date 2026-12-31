@@ -52,9 +52,13 @@ class PlaybackQueueManager(
     private var autoStart = false
 
     private fun checkpoint() {
-        val item = player.currentMediaItem ?: return
-        val progress = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition
-        scope.launch { libraryStore.savePosition(item.mediaId, progress) }
+        val item = runCatching { player.currentMediaItem }.getOrNull() ?: return
+        val progress = runCatching { if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition }.getOrDefault(0L)
+        scope.launch {
+            try { libraryStore.savePosition(item.mediaId, progress) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Throwable) { }
+        }
     }
 
     init {
@@ -64,7 +68,11 @@ class PlaybackQueueManager(
                 checkpointJob?.cancel()
                 if (!isPlaying) return checkpoint()
                 val song = selected.value ?: return
-                scope.launch { libraryStore.recordRecent(song) }
+                scope.launch {
+                    try { libraryStore.recordRecent(song) }
+                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Throwable) { }
+                }
                 checkpointJob = scope.launch {
                     while (player.isPlaying) {
                         kotlinx.coroutines.delay(5000)
@@ -122,12 +130,18 @@ class PlaybackQueueManager(
                 player.setMediaItem(media, resumeMs.coerceAtLeast(0))
                 player.playWhenReady = autoStart
                 player.prepare()
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                // 注意：TimeoutCancellationException 是 CancellationException 子类，若被下面的 CancellationException 先捕获并抛回，
+                // 外层协程会静默取消，busy.value 永久停在 true（一直转圈）。超时必须先于普通取消处理。
+                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+                busy.value = false
+                failure.value = "获取播放地址超时，请检查网络或切换音源后重试"
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (error: com.wye.netease.NetEase.SourceError) {
                 busy.value = false
                 failure.value = error.message
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 busy.value = false
                 failure.value = "无法播放，请检查文件权限或音源"
             }

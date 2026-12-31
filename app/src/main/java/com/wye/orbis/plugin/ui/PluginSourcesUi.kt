@@ -753,13 +753,22 @@ internal fun PluginAccountDialog(
     }
 
     suspend fun fetchAccountNow() {
-        val p = findProvider()
-        account = if (p != null) host.accountOf(p) else null
-        loadingAccount = false
+        try {
+            val p = findProvider()
+            account = if (p != null) {
+                try { host.accountOf(p) }
+                catch (c: kotlinx.coroutines.CancellationException) { throw c }
+                catch (_: Throwable) { null }
+            } else null
+        } finally {
+            loadingAccount = false
+        }
     }
 
     LaunchedEffect(plugin.manifest.id) {
-        withContext(Dispatchers.IO) { host.ensureStarted() }
+        try { withContext(Dispatchers.IO) { host.ensureStarted() } }
+        catch (c: kotlinx.coroutines.CancellationException) { throw c }
+        catch (_: Throwable) { }
         fetchAccountNow()
     }
 
@@ -822,9 +831,14 @@ internal fun PluginAccountDialog(
                     code == 802 -> qrStatus = "已扫码，请在手机上确认"
                     else -> qrStatus = "等待扫码…"
                 }
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+                /* 单次轮询超时只跳过本轮，继续下一轮 while */
             } catch (c: CancellationException) { throw c }
             catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error; /* 单次网络抖动忽略 */ }
+                if (error is CancellationException) throw error
+                /* 单次网络抖动忽略 */
+            }
         }
     }
 
@@ -840,11 +854,16 @@ internal fun PluginAccountDialog(
             try {
                 val res = rawLoginInvoke("qrKey", JsonObject(), timeoutMs = 20_000L)
                 val obj = parseObj(res)
-                val k = obj?.get("key")?.asString.orEmpty().ifBlank { obj?.get("unikey")?.asString.orEmpty() }
+                val k = obj?.get("key")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty().ifBlank { obj?.get("unikey")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty() }
                 if (k.isBlank()) throw IllegalStateException("未获取到二维码标识")
                 qrKey = k
-                qrUrl = obj?.get("url")?.asString?.takeIf { it.isNotBlank() } ?: ("https://music.163.com/login?codekey=" + Uri.encode(k))
+                qrUrl = obj?.get("url")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } ?: ("https://music.163.com/login?codekey=" + Uri.encode(k))
                 qrStatus = "请使用网易云音乐 App 扫码"
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+                isError = true
+                qrStatus = "二维码获取超时，点击重试"
+                message = "二维码获取超时，请检查网络后重试"
             } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                 isError = true
                 qrStatus = "二维码获取失败：${shortMsg(t)}"
@@ -929,7 +948,7 @@ internal fun PluginAccountDialog(
                                         val res = rawLoginInvoke("confirmPhoneReuseLogin", JsonObject().apply { addProperty("challengeId", cid) })
                                         finishAuthIfTrue(res, "二次确认登录成功")
                                         challengeId = null
-                                    } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                    } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "操作超时，请稍后重试" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                         isError = true; message = shortMsg(t)
                                     } finally { busy = false }
                                 }
@@ -992,7 +1011,7 @@ internal fun PluginAccountDialog(
                                 try {
                                     val res = rawLoginInvoke("webLogin", JsonObject(), timeoutMs = 180_000L)
                                     if (!finishAuthIfTrue(res, "网页登录成功")) { isError = false; message = "网页授权已结束，请查看账号状态"; fetchAccountNow() }
-                                } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "网页登录超时或未完成，请查看账号状态" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                     isError = true; message = "网页登录未完成：${shortMsg(t)}"
                                 } finally { busy = false }
                             }
@@ -1016,12 +1035,12 @@ internal fun PluginAccountDialog(
                                     val res = rawLoginInvoke("loginWithMobilePassword", params)
                                     if (!finishAuthIfTrue(res)) {
                                         val obj = parseObj(res)
-                                        if (obj?.get("status")?.asString == "phone_reuse_confirmation") {
-                                            challengeId = obj.get("challengeId")?.asString
-                                            isError = false; message = obj.get("message")?.asString ?: "需要二次确认手机号归属"
+                                        if (obj?.get("status")?.takeIf { it.isJsonPrimitive }?.asString == "phone_reuse_confirmation") {
+                                            challengeId = obj.get("challengeId")?.takeIf { it.isJsonPrimitive }?.asString
+                                            isError = false; message = obj.get("message")?.takeIf { it.isJsonPrimitive }?.asString ?: "需要二次确认手机号归属"
                                         } else { isError = true; message = "登录未通过，请检查账号或改用扫码登录" }
                                     }
-                                } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "密码登录超时，请检查网络后重试" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                     isError = true; message = "密码登录失败：${shortMsg(t)}"
                                 } finally { busy = false }
                             }
@@ -1042,7 +1061,7 @@ internal fun PluginAccountDialog(
                                         if (finishAuthIfTrue(res, "验证码验证通过并已登录")) return@launch
                                         isError = false
                                         message = "短信已发送；若运营商要求上行短信验证，请点击下方「上行短信登录」"
-                                    } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                    } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "获取验证码超时，请稍后重试" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                         isError = true; message = "获取验证码失败：${shortMsg(t)}"
                                     } finally { busy = false }
                                 }
@@ -1058,7 +1077,7 @@ internal fun PluginAccountDialog(
                                     val params = JsonObject().apply { addProperty("phone", ph); addProperty("countryCode", "86"); addProperty("code", smsCode) }
                                     val res = rawLoginInvoke("loginWithMobileSms", params)
                                     if (!finishAuthIfTrue(res)) { isError = true; message = "验证码登录未通过" }
-                                } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "短信登录超时，请稍后重试" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                     isError = true; message = "短信登录失败：${shortMsg(t)}"
                                 } finally { busy = false }
                             }
@@ -1072,7 +1091,7 @@ internal fun PluginAccountDialog(
                                     val params = JsonObject().apply { addProperty("phone", ph); addProperty("countryCode", "86") }
                                     val res = rawLoginInvoke("loginWithUpSms", params)
                                     finishAuthIfTrue(res, "上行短信登录成功")
-                                } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "上行短信验证超时，请稍后重试" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                     isError = true; message = "上行短信验证未完成：${shortMsg(t)}"
                                 } finally { busy = false }
                             }
@@ -1092,7 +1111,7 @@ internal fun PluginAccountDialog(
                                     val res = rawLoginInvoke("importCookie", JsonObject().apply { addProperty("cookie", ck) })
                                     if (!finishAuthIfTrue(res)) { isError = true; message = "Cookie 无效或已过期，请重新获取" }
                                     else cookieText = ""
-                                } catch (c: CancellationException) { throw c } catch (t: Throwable) {
+                                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout; isError = true; message = "Cookie 登录超时，请稍后重试" } catch (c: CancellationException) { throw c } catch (t: Throwable) {
                                     isError = true; message = "Cookie 登录失败：${shortMsg(t)}"
                                 } finally { busy = false }
                             }
@@ -1137,14 +1156,25 @@ internal fun PluginPlaylistsDialog(
 
     LaunchedEffect(plugin.manifest.id) {
         loading = true
-        val prov = host.registry.providers.value.firstOrNull { it.instanceId.value == "script:${plugin.manifest.id}:default" || it.displayName == plugin.manifest.name }
-        if (prov == null) {
-            hint = "插件尚未运行，请先启用插件"
-        } else {
-            playlists = bridge.userPlaylists(prov)
-            if (playlists.isEmpty()) hint = "未获取到歌单（未登录时部分平台不返回个人歌单，可先去「账号」登录）"
+        hint = null
+        try {
+            val prov = host.registry.providers.value.firstOrNull { it.instanceId.value == "script:${plugin.manifest.id}:default" || it.displayName == plugin.manifest.name }
+            if (prov == null) {
+                hint = "插件尚未运行，请先启用插件"
+            } else {
+                playlists = bridge.userPlaylists(prov)
+                if (playlists.isEmpty()) hint = "未获取到歌单（未登录时部分平台不返回个人歌单，可先去「账号」登录）"
+            }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+            hint = "歌单加载超时，请稍后重试"
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (error: Throwable) {
+            hint = "歌单加载失败：${shortMsg(error)}"
+        } finally {
+            loading = false
         }
-        loading = false
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -1166,9 +1196,18 @@ internal fun PluginPlaylistsDialog(
                                 val prov = host.registry.providers.value.firstOrNull { it.instanceId.value == "script:${plugin.manifest.id}:default" || it.displayName == plugin.manifest.name }
                                 if (prov != null) scope.launch {
                                     tracksLoading = true
-                                    tracks = bridge.tracksOfPlaylist(prov, pl.ref.playlistId)
-                                    selectedTitle = pl.title
-                                    tracksLoading = false
+                                    hint = null
+                                    try {
+                                        tracks = bridge.tracksOfPlaylist(prov, pl.ref.playlistId)
+                                        selectedTitle = pl.title
+                                        if (tracks.isEmpty()) hint = "未获取到曲目（可能未登录、歌单为空或加载超时）"
+                                    } catch (c: kotlinx.coroutines.CancellationException) {
+                                        throw c
+                                    } catch (error: Throwable) {
+                                        hint = "曲目加载失败：${shortMsg(error)}"
+                                    } finally {
+                                        tracksLoading = false
+                                    }
                                 }
                             }.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,

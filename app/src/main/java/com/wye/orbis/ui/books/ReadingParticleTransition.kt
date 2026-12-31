@@ -69,8 +69,16 @@ object ReadingParticleTransition {
     /** Wired by OrbisApp so reader -> detail navigation is driven consistently. */
     var onExitNavigate: ((bookId: String) -> Unit)? = null
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // AndroidUiDispatcher.Main 同时提供主线程 immediate 调度与 MonotonicFrameClock（Animatable/动画必需）；
+    // 直接用 Dispatchers.Main.immediate 会让 animateTo 抛 MonotonicFrameClock is not available。
+    private val scope = CoroutineScope(SupervisorJob() + androidx.compose.ui.platform.AndroidUiDispatcher.Main)
     private var job: Job? = null
+
+    /** 诊断记录：最近一次转场内部捕获的非取消异常（正常情况下恒为 null），兼用于 JVM 冒烟回归断言。 */
+    internal var lastTransitionError: Throwable? = null
+
+    /** 诊断记录：enter 动画过程中实际到达的最大进度（若首帧即因缺帧时钟抛异常，该值保持 0）。 */
+    internal var peakProgress: Float = 0f
 
     private class Dust(
         val u: Float,
@@ -235,8 +243,17 @@ object ReadingParticleTransition {
         onNavigateToReader: () -> Unit,
     ) {
         if (active) return
+        lastTransitionError = null
+        peakProgress = 0f
         job?.cancel()
         job = scope.launch {
+            var navigated = false
+            fun navigateOnce() {
+                if (!navigated) {
+                    navigated = true
+                    runCatching { onNavigateToReader() }
+                }
+            }
             try {
                 buildOrReuseParticles(appContext, bookId, coverFile, title, dotSizePx)
                 // Ensure live line rects are fresh or cleared before navigating
@@ -249,13 +266,28 @@ object ReadingParticleTransition {
                 active = true
                 val navJob = launch {
                     delay(165L)
-                    if (active) onNavigateToReader()
+                    if (active) navigateOnce()
                 }
-                val anim = Animatable(0f)
-                anim.animateTo(1f, animationSpec = tween(durationMillis = 900, easing = LinearEasing)) {
-                    this@ReadingParticleTransition.progress = this.value
+                try {
+                    val anim = Animatable(0f)
+                    anim.animateTo(1f, animationSpec = tween(durationMillis = 900, easing = LinearEasing)) {
+                        this@ReadingParticleTransition.progress = this.value
+                        if (this.value > peakProgress) peakProgress = this.value
+                    }
+                    navJob.join()
+                } catch (c: kotlinx.coroutines.CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    lastTransitionError = t
+                    navigateOnce()
                 }
-                navJob.join()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // 粒子构建或动画异常时保证仍能正常进入阅读页，绝不抛成全局未捕获异常
+                lastTransitionError = t
+                clearLiveLines()
+                navigateOnce()
             } finally {
                 active = false
             }
@@ -270,18 +302,31 @@ object ReadingParticleTransition {
         dotSizePx: Float,
         onBackToDetail: () -> Unit,
     ) {
+        lastTransitionError = null
         job?.cancel()
         job = scope.launch {
+            var backed = false
+            fun backOnce() {
+                if (!backed) {
+                    backed = true
+                    runCatching { onBackToDetail() }
+                }
+            }
             try {
                 val currentP = if (active) progress else 1f
                 buildOrReuseParticles(appContext, bookId, coverFile, title, dotSizePx)
                 progress = currentP
                 active = true
-                onBackToDetail()
+                backOnce()
                 val anim = Animatable(currentP)
                 anim.animateTo(0f, animationSpec = tween(durationMillis = 900, easing = LinearEasing)) {
                     this@ReadingParticleTransition.progress = this.value
                 }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                lastTransitionError = t
+                backOnce()
             } finally {
                 active = false
             }

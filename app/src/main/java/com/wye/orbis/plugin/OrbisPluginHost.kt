@@ -99,7 +99,10 @@ class OrbisPluginHost(private val context: Context) {
     fun ensureStartedAsync() {
         if (_ready.value) return
         if (startRequested.compareAndSet(false, true)) {
-            scope.launch(Dispatchers.IO) { runCatching { ensureStarted() } }
+            scope.launch(Dispatchers.IO) {
+                val ok = runCatching { ensureStarted() }.getOrDefault(false)
+                if (!ok) startRequested.set(false)
+            }
         }
     }
 
@@ -122,7 +125,8 @@ class OrbisPluginHost(private val context: Context) {
                     if (!finished) {
                         runCatching { registry.completeInitialization() }
                     }
-                    _ready.value = true
+                    // 只有真正加载完成才置 ready=true；失败/超时不置 true，否则后续 ensureStarted 永远直接返回成功
+                    _ready.value = finished
                     finished
                 } catch (cancelled: CancellationException) {
                     runCatching { registry.completeInitialization() }
@@ -130,10 +134,10 @@ class OrbisPluginHost(private val context: Context) {
                 } catch (t: Throwable) {
                     Timber.tag("OrbisPluginHost").e(t, "Plugin host init error")
                     runCatching { registry.completeInitialization() }
-                    _ready.value = true
                     false
                 } finally {
                     _loading.value = false
+                    if (!_ready.value) startRequested.set(false)
                 }
             }
         }
@@ -152,10 +156,12 @@ class OrbisPluginHost(private val context: Context) {
         val cap = provider as? AccountCapability ?: return@withContext null
         try {
             withTimeout(12_000L) { cap.account() }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+            null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
             null
         }
     }

@@ -125,12 +125,17 @@ private class PluginAwareDataSource(
         } catch (t: Throwable) {
             current = null
             runCatching { target.close() }
-            throw t
+            // Media3 Loader 只把 IOException 视为正常加载错误回调处理；非 IOException 会直接抛穿加载线程导致闪退
+            throw (if (t is java.io.IOException) t else java.io.IOException("音源数据打开失败：${t.javaClass.simpleName}", t))
         }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        (current ?: fallback).read(buffer, offset, length)
+        try {
+            (current ?: fallback).read(buffer, offset, length)
+        } catch (t: Throwable) {
+            throw (if (t is java.io.IOException) t else java.io.IOException("音源数据读取失败：${t.javaClass.simpleName}", t))
+        }
 
     override fun getUri(): android.net.Uri? = current?.uri
 

@@ -67,11 +67,43 @@ android {
             signingConfig = signingConfigs.getByName("orbis")
         }
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { testTask ->
+            testTask.maxHeapSize = "4g"
+            // JDK 17/21 模块强封装下 Robolectric ShadowVMRuntime 访问 DirectByteBuffer.address() 需要打开 java.nio 等包
+            testTask.jvmArgs(
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.nio=ALL-UNNAMED",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+            )
+            // 本地可选代理：设置环境变量 ORBIS_TEST_PROXY=127.0.0.1:7890 时透传给测试 JVM（含 Robolectric 下载 android-all）。
+            // CI 环境不设置该变量，测试 JVM 直连 Maven Central，绝不写死本地代理。
+            val proxy = System.getenv("ORBIS_TEST_PROXY").orEmpty()
+            if (proxy.isNotBlank() && proxy.contains(":")) {
+                val host = proxy.substringBefore(":")
+                val port = proxy.substringAfter(":")
+                testTask.jvmArgs(
+                    "-Dhttp.proxyHost=$host",
+                    "-Dhttp.proxyPort=$port",
+                    "-Dhttps.proxyHost=$host",
+                    "-Dhttps.proxyPort=$port",
+                )
+            }
+        }
+    }
 }
 
 dependencies {
     implementation(project(":source-netease"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     implementation(platform(libs.androidx.compose.bom))

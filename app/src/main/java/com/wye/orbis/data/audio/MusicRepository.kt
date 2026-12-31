@@ -59,8 +59,10 @@ class MusicRepository(
         val remote = if (jsonSources.isEmpty()) emptyList() else
             aggregateMusicSources(jsonSources) { apiFor(it).playlists() }.getOrNull().orEmpty()
         val pluginData = if (bridge != null && pluginSources.isNotEmpty()) {
-            try { bridge.loadHomeData(pluginSources) } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error; Pair(emptyList(), emptyList()) }
+            try { bridge.loadHomeData(pluginSources) }
+            catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { Pair(emptyList(), emptyList()) }
+            catch (c: kotlinx.coroutines.CancellationException) { throw c }
+            catch (error: Throwable) { Pair(emptyList(), emptyList()) }
         } else Pair(emptyList(), emptyList())
         val playlists = (pluginData.first + remote + local).distinctBy { it.id }
         val tracks = (pluginData.second + pluginData.first.flatMap { it.tracks } + remote.flatMap { it.tracks }).distinctBy { it.id }
@@ -94,7 +96,10 @@ class MusicRepository(
     suspend fun loadCollection(kind: String, id: String): MusicPlaylist? {
         val bridge = pluginBridge
         if (bridge != null && bridge.isPluginPlaylistId(id)) {
-            return bridge.loadPlaylistByEncodedId(id)
+            return try { bridge.loadPlaylistByEncodedId(id) }
+            catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { null }
+            catch (c: kotlinx.coroutines.CancellationException) { throw c }
+            catch (error: Throwable) { null }
         }
         if (kind == "artist" || kind == "album") {
             val hits = search(id).getOrNull().orEmpty().filter {
@@ -125,7 +130,10 @@ class MusicRepository(
         }
         val bridge = pluginBridge
         if (bridge != null && bridge.isPluginTrack(track)) {
-            return bridge.resolvePlayUrl(track, quality)
+            return try { bridge.resolvePlayUrl(track, quality) }
+            catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { Result.failure(IllegalStateException("获取播放地址超时，请重试")) }
+            catch (c: kotlinx.coroutines.CancellationException) { throw c }
+            catch (error: Throwable) { Result.failure(error) }
         }
         val cfg = configFor(track.sourceId)
             ?: return Result.failure(IllegalStateException("该歌曲所属音源未导入或已停用"))
@@ -158,8 +166,10 @@ class MusicRepository(
         if (track.isPlaceholder) return null
         val bridge = pluginBridge
         if (bridge != null && bridge.isPluginTrack(track)) {
-            return try { bridge.rawLyrics(track) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error; null }
+            return try { bridge.rawLyrics(track) }
+            catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { null }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Throwable) { null }
         }
         val cfg = configFor(track.sourceId) ?: return null
         return withContext(Dispatchers.IO) { apiFor(cfg).lyrics(track).getOrNull() }

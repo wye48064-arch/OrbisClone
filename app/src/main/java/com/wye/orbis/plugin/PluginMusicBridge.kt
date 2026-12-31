@@ -112,14 +112,14 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
         return sourceId to playlistId
     }
 
-    private fun decodeTrack(track: MusicTrack): Pair<String, TrackRef>? {
+    private fun decodeTrack(track: MusicTrack): Pair<String, TrackRef>? = runCatching {
         if (!track.id.startsWith(TRACK_PREFIX)) return null
         val parts = track.id.removePrefix(TRACK_PREFIX).split("|", limit = 2)
         if (parts.size != 2) return null
         val sourceId = parts[0]
         val ref = TrackRefCodec.decode(parts[1]) ?: return null
-        return sourceId to ref
-    }
+        sourceId to ref
+    }.getOrNull()
 
     private fun findProviderForSource(sourceId: String?): ScriptMusicProvider? {
         val instanceValue = sourceId?.let { providerInstanceId(it) } ?: return null
@@ -170,16 +170,19 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
     suspend fun resolvePlayUrl(track: MusicTrack, quality: String): Result<String> = withContext(Dispatchers.IO) {
         val decoded = decodeTrack(track) ?: return@withContext Result.failure(IllegalStateException("插件歌曲标识无效"))
         val (sourceId, ref) = decoded
-        var provider = findProviderForSource(sourceId)
-        if (provider == null || provider.status != SourceStatus.READY) {
-            host.ensureStarted()
-            provider = findProviderForSource(sourceId)
-        }
-        val cap = provider as? PlaybackCapability ?: return@withContext Result.failure(IllegalStateException("音源插件未启用或不支持播放"))
         try {
+            var provider = findProviderForSource(sourceId)
+            if (provider == null || provider.status != SourceStatus.READY) {
+                host.ensureStarted()
+                provider = findProviderForSource(sourceId)
+            }
+            val cap = provider as? PlaybackCapability ?: return@withContext Result.failure(IllegalStateException("音源插件未启用或不支持播放"))
             val uri = withTimeout(25_000L) { cap.resolve(ref, mapQuality(quality)).uri }
             if (uri.isBlank()) Result.failure(IllegalStateException("音源未返回播放地址"))
             else Result.success(uri)
+        } catch (timeout: TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+            Result.failure(IllegalStateException("获取播放地址超时，请检查网络后重试"))
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -195,6 +198,9 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
         try {
             val lyrics = withTimeout(15_000L) { cap.getLyrics(ref) } ?: return@withContext null
             formatLyrics(lyrics)
+        } catch (timeout: TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+            null
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -339,11 +345,13 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
             }
                                     }
                                 }
+                            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
                             } catch (c: CancellationException) {
                                 throw c
                             } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
-            }
+                                if (error is CancellationException) throw error
+                            }
                         }
                     }
                     jobs
@@ -372,11 +380,13 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
                 cursor = page.nextCursor
                 if (!page.hasMore || page.items.isEmpty()) break
             }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
         } catch (c: CancellationException) {
             throw c
         } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
-            }
+            if (error is CancellationException) throw error
+        }
         val mapped = all.map { it.toMusicTrack(sourceId) }
         MusicPlaylist(
             id = encodedId,
@@ -394,18 +404,22 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
         val out = linkedMapOf<String, SourcePlaylist>()
         try {
             withTimeout(10_000L) { provider.likedPlaylist() }?.let { out[it.ref.playlistId] = it }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
         } catch (c: CancellationException) { throw c } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
-            }
+            if (error is CancellationException) throw error
+        }
         try {
             for (coll in listOf(LibraryCollection.CREATED_PLAYLISTS, LibraryCollection.SAVED_PLAYLISTS)) {
                 if (coll !in provider.collections) continue
                 val page = withTimeout(12_000L) { provider.library(coll, PageRequest(0, 50)) }
                 page.items.filterIsInstance<SourceItem.PlaylistItem>().forEach { out[it.playlist.ref.playlistId] = it.playlist }
             }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
         } catch (c: CancellationException) { throw c } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
-            }
+            if (error is CancellationException) throw error
+        }
         out.values.toList()
     }
 
@@ -415,8 +429,13 @@ class PluginMusicBridge(private val host: OrbisPluginHost) {
         try {
             withTimeout(18_000L) { provider.playlistTracks(PlaylistRef(provider.id, playlistId), PageRequest(0, 100)).items }
                 .map { it.toMusicTrack(sourceId) }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw timeout
+            emptyList()
         } catch (c: CancellationException) { throw c } catch (error: Throwable) {
-            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error; emptyList() }
+            if (error is CancellationException) throw error
+            emptyList()
+        }
     }
 
     private fun humanError(t: Throwable): String {

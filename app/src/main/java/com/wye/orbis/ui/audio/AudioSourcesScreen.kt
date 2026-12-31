@@ -2,7 +2,7 @@ package com.wye.orbis.ui.audio
 
 import com.wye.netease.NetEase
 
-import com.wye.orbis.ui.components.frostedScroll
+import com.wye.orbis.ui.components.scrollEdge
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -219,11 +219,15 @@ fun AudioSourcesScreen(
             val pluginNeteaseActive = pluginSourceConfigs.any { it.enabled && it.id == app.container.pluginBridge.netEaseSourceId }
             val httpSources = if (pluginNeteaseActive) sources.filterNot { it.id == NetEase.ID } else sources
 
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .frostedScroll()
+                    .scrollEdge {
+                        if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE
+                    }
                     .padding(horizontal = 20.dp)
                     .padding(top = 8.dp),
             ) {

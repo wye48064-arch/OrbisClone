@@ -54,6 +54,11 @@ fun Modifier.scrollEdge(height: Dp = 42.dp, distance: () -> Int): Modifier {
 fun Modifier.headerEdge(distance: () -> Int) =
     scrollEdge(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 78.dp, distance)
 
+/**
+ * 为普通非懒加载内容（Column / Text 等）提供滚动与顶部渐隐磨砂效果。
+ * 注意：内部包含 verticalScroll，严禁挂在 LazyColumn / LazyRow / LazyVerticalGrid 等懒加载容器上（会传入无限高度导致闪退）；
+ * 懒加载容器请改用仅绘制层生效的 .scrollEdge { ... }。
+ */
 @Composable
 fun Modifier.frostedScroll(state: ScrollState = rememberScrollState()) =
     scrollEdge { state.value }.verticalScroll(state)
