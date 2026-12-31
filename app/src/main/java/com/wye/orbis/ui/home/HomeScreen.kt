@@ -1,13 +1,13 @@
 package com.wye.orbis.ui.home
 
 import androidx.compose.material3.*
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithCache
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,8 +25,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -52,6 +54,17 @@ private enum class Shelf(val tab: OrbisTab, val label: String, val color: Color,
     Music(OrbisTab.Audio, "音区", Color(0xFF79CCFF), listOf("在听", "收藏")),
     Movies(OrbisTab.Video, "影区", Color(0xFF97B8E6), listOf("在看", "收藏", "已看完")),
 }
+
+private val Shelf.symbol: String
+    get() = when (this) {
+        Shelf.Books -> "book"
+        Shelf.Music -> "music.note"
+        Shelf.Movies -> "film"
+    }
+
+// 竖向轨道把相邻项压进中心页高度的一半左右：上下书影贴着主封面堆叠。
+private const val ORBIT_STACK_SCALE = 0.48f
+private const val ORBIT_Y_COMPENSATION = 1f - ORBIT_STACK_SCALE
 
 private data class Edition(
     val id: String,
@@ -178,10 +191,29 @@ fun HomeScreen(
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(bottom = if (mini == null) 86.dp else 146.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    GlasmioButton(onClick = { expanded = true }) {
-                        Text(selected.label, color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(7.dp))
-                        SfIcon("chevron.down", "切换区域", tint = ink, size = 12.dp)
+                    GlasmioMenu(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = it },
+                        itemCount = Shelf.entries.size,
+                        anchor = { open ->
+                            GlasmioButton(onClick = open) {
+                                Text(selected.label, color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(7.dp))
+                                SfIcon("chevron.down", "切换区域", tint = ink, size = 12.dp)
+                            }
+                        },
+                    ) { backdrop, close ->
+                        Shelf.entries.forEach { shelf ->
+                            GlasmioMenuItem(
+                                shelf.label,
+                                {
+                                    close()
+                                    selected = shelf
+                                },
+                                systemName = if (selected == shelf) "checkmark" else shelf.symbol,
+                                backdrop = backdrop,
+                            )
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     var choosing by remember { mutableStateOf(false) }
@@ -217,57 +249,25 @@ fun HomeScreen(
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().graphicsLayer().halftone(wave, canvas)) {
-                    ArchiveOrbit(shown, filter, editions, stars, ink, wave, { id ->
-                        stars = if (id in stars) stars - id else stars + id
-                        prefs.edit().putStringSet("favorites", stars).apply()
-                    }, { onTab(shown.tab) })
-                }
-            }
-            if (expanded) {
-                ShelfMenu(selected, ink, canvas, dark) { choice ->
-                    expanded = false
-                    if (choice != null) selected = choice
+                    ArchiveOrbit(
+                        shelf = shown,
+                        filter = filter,
+                        items = editions,
+                        stars = stars,
+                        ink = ink,
+                        wave = wave,
+                        paused = expanded,
+                        toggleStar = { id ->
+                            stars = if (id in stars) stars - id else stars + id
+                            prefs.edit().putStringSet("favorites", stars).apply()
+                        },
+                        openLibrary = { onTab(shown.tab) },
+                    )
                 }
             }
         }
        }
       }
-    }
-}
-
-// 在当前窗口展开，避免反复创建全屏弹窗及额外的采样层。
-@Composable
-private fun ShelfMenu(current: Shelf, ink: Color, canvas: Color, dark: Boolean, select: (Shelf?) -> Unit) {
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, spring(dampingRatio = .84f, stiffness = 580f)) }
-    Box(Modifier.fillMaxSize().clickable(indication = null,
-        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { select(null) }) {
-        val shape = RoundedCornerShape(25.dp)
-        Column(Modifier.systemBarsPadding().padding(start = 14.dp, top = 6.dp).width(218.dp)
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(.16f, .06f)
-                scaleX = .75f + .25f * reveal.value
-                scaleY = .56f + .44f * reveal.value
-                alpha = (.55f + reveal.value * .45f).coerceAtMost(1f)
-            }.shadow(18.dp, shape).clip(shape)
-            .background(lerp(canvas, if (dark) Color(0xFF282930) else Color.White, .82f).copy(.98f))
-            .border(.8.dp, Color.White.copy(if (dark) .24f else .85f), shape).padding(6.dp)) {
-            Shelf.entries.forEach { shelf ->
-                val active = current == shelf
-                Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(CircleShape)
-                    .background(if (active) SystemBlue.copy(.12f) else Color.Transparent)
-                    .clickable { select(shelf) }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val symbol = when (shelf) {
-                        Shelf.Books -> "book"
-                        Shelf.Music -> "music.note"
-                        Shelf.Movies -> "film"
-                    }
-                    SfIcon(symbol, null, tint = ink, size = 17.dp)
-                    Text(shelf.label, Modifier.weight(1f).padding(start = 12.dp), color = ink, fontSize = 16.sp)
-                    if (active) SfIcon("checkmark", null, tint = SystemBlue, size = 16.dp)
-                }
-            }
-        }
     }
 }
 
@@ -324,6 +324,7 @@ private fun ArchiveOrbit(
     stars: Set<String>,
     ink: Color,
     wave: Animatable<Float, AnimationVector1D>,
+    paused: Boolean,
     toggleStar: (String) -> Unit,
     openLibrary: () -> Unit,
 ) {
@@ -335,6 +336,13 @@ private fun ArchiveOrbit(
         val slot = shelf.ordinal * 3 + filter
         pager.scrollToPage(slots[slot].coerceIn(0, pager.pageCount - 1))
         snapshotFlow { pager.settledPage }.collect { slots[slot] = it }
+    }
+    val enter = remember { Animatable(0f) }
+    val dragOffset = remember { Animatable(0f) }
+    LaunchedEffect(shelf, filter) {
+        dragOffset.snapTo(0f)
+        enter.snapTo(0f)
+        enter.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 320f))
     }
     val index = pager.currentPage.coerceIn(0, items.lastIndex.coerceAtLeast(0))
     val current = items.getOrNull(index)
@@ -363,34 +371,132 @@ private fun ArchiveOrbit(
             BoxWithConstraints(area) {
                 val pageHeight = minOf(maxHeight * 0.72f, maxWidth * (if (shelf == Shelf.Music) 0.65f else 0.84f), 410.dp)
                 val edge = (maxHeight - pageHeight) / 2
-                VerticalPager(
-                    state = pager,
-                    contentPadding = PaddingValues(vertical = edge),
-                    pageSpacing = 8.dp,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier.fillMaxSize(),
-                    key = { "${shelf.name}:${items.getOrNull(it)?.id ?: "empty"}" },
-                    userScrollEnabled = items.size > 1,
-                ) { page ->
-                    val item = items.getOrNull(page)
-                    Box(Modifier.fillMaxSize().graphicsLayer {
-                        val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                        val travel = wave.value
-                        val arc = (offset + travel * .65f).coerceIn(-1f, 1f)
-                        val distance = abs(arc)
-                        cameraDistance = 12f * density
-                        rotationX = arc * -72f
-                        rotationY = -9f * (1f - distance)
-                        scaleX = 1f - distance * 0.18f
-                        scaleY = scaleX
-                        translationY = (offset * .28f - travel * .4f) * size.height
-                        alpha = 1f - distance * 0.50f
-                    }, contentAlignment = Alignment.Center) {
-                        val height = if (item == null) pageHeight * 0.81f else pageHeight
-                        ShelfCover(shelf, item, height) {
-                            if (abs(wave.value) > .02f || pager.isScrollInProgress) return@ShelfCover
-                            if (page == index) (item?.open ?: openLibrary)()
-                            else scope.launch { pager.animateScrollToPage(page) }
+                val pageHeightPx = with(LocalDensity.current) { pageHeight.toPx() }
+                val triggerPx = with(LocalDensity.current) { 80.dp.toPx() }
+                val coverHeight = if (items.isEmpty()) pageHeight * 0.81f else pageHeight
+
+                val dragModifier = if (items.size <= 1 && !paused) {
+                    Modifier.pointerInput(shelf, filter, items.size, pageHeightPx) {
+                        var startOffset = 0f
+                        var totalDrag = 0f
+                        var waveTriggered = false
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                startOffset = dragOffset.value
+                                totalDrag = 0f
+                                waveTriggered = false
+                            },
+                            onDragEnd = {
+                                scope.launch {
+                                    dragOffset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 320f))
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    dragOffset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 320f))
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                                val next = (startOffset - totalDrag / pageHeightPx).coerceIn(-1f, 1f)
+                                scope.launch { dragOffset.snapTo(next) }
+                                if (!waveTriggered && abs(totalDrag) >= triggerPx) {
+                                    waveTriggered = true
+                                    scope.launch {
+                                        wave.animateTo(1f, tween(185, easing = LinearEasing))
+                                        wave.animateTo(0f, tween(220, easing = LinearEasing))
+                                    }
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+
+                Box(Modifier.fillMaxSize().then(dragModifier)) {
+                    if (items.size <= 1) {
+                        val ghostItem = items.getOrNull(0)
+                        for (slot in listOf(-1f, 1f)) {
+                            Box(
+                                Modifier.fillMaxSize().graphicsLayer {
+                                    val scroll = dragOffset.value
+                                    val arcOffset = scroll - slot
+                                    val yOffset = slot - scroll + arcOffset * ORBIT_Y_COMPENSATION
+                                    applyOrbitTransform(
+                                        arcOffset = arcOffset,
+                                        yOffset = yOffset,
+                                        travel = wave.value,
+                                        enter = enter.value,
+                                        pageHeightPx = pageHeightPx,
+                                        ghostAlpha = 0.35f * (0.4f + enter.value * 0.6f),
+                                    )
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ShelfCover(
+                                    shelf = shelf,
+                                    item = ghostItem,
+                                    height = coverHeight,
+                                    arcProvider = {
+                                        (dragOffset.value - slot + wave.value * 0.65f).coerceIn(-1f, 1f)
+                                    },
+                                    interactive = false,
+                                    open = {},
+                                )
+                            }
+                        }
+                    }
+                    VerticalPager(
+                        state = pager,
+                        contentPadding = PaddingValues(vertical = edge),
+                        pageSpacing = 8.dp,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize(),
+                        key = { "${shelf.name}:${items.getOrNull(it)?.id ?: "empty"}" },
+                        userScrollEnabled = items.size > 1 && !paused,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = pager,
+                            pagerSnapDistance = PagerSnapDistance.atMost(pager.pageCount.coerceAtLeast(1)),
+                            snapAnimationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+                        ),
+                    ) { page ->
+                        val item = items.getOrNull(page)
+                        Box(Modifier.fillMaxSize().graphicsLayer {
+                            val offset = if (items.size > 1) {
+                                ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                            } else {
+                                dragOffset.value
+                            }
+                            applyOrbitTransform(
+                                arcOffset = offset,
+                                yOffset = if (items.size > 1) offset * ORBIT_Y_COMPENSATION else -offset * ORBIT_STACK_SCALE,
+                                travel = wave.value,
+                                enter = enter.value,
+                                pageHeightPx = pageHeightPx,
+                            )
+                        }, contentAlignment = Alignment.Center) {
+                            val itemHeight = if (item == null) pageHeight * 0.81f else pageHeight
+                            ShelfCover(
+                                shelf = shelf,
+                                item = item,
+                                height = itemHeight,
+                                arcProvider = {
+                                    val offset = if (items.size > 1) {
+                                        ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                                    } else {
+                                        dragOffset.value
+                                    }
+                                    (offset + wave.value * 0.65f).coerceIn(-1f, 1f)
+                                },
+                                interactive = true,
+                                open = {
+                                    if (abs(wave.value) > .02f || pager.isScrollInProgress) return@ShelfCover
+                                    if (page == index) (item?.open ?: openLibrary)()
+                                    else scope.launch { pager.animateScrollToPage(page) }
+                                },
+                            )
                         }
                     }
                 }
@@ -458,8 +564,38 @@ private fun ArchiveOrbit(
     }
 }
 
+private fun GraphicsLayerScope.applyOrbitTransform(
+    arcOffset: Float,
+    yOffset: Float,
+    travel: Float,
+    enter: Float,
+    pageHeightPx: Float,
+    ghostAlpha: Float? = null,
+) {
+    val arc = (arcOffset + travel * 0.65f).coerceIn(-1f, 1f)
+    val distance = abs(arc)
+    val entrance = enter.coerceIn(0f, 1f)
+    cameraDistance = 14f * density
+    rotationX = 60f + (arc * -78f - 60f) * entrance
+    rotationZ = arc * 6f
+    translationX = -distance * size.width * 0.08f
+    translationY = (yOffset - travel * 0.40f) * pageHeightPx
+    val scale = 1f - distance * 0.22f
+    scaleX = scale
+    scaleY = scale
+    val baseAlpha = 1f - distance * 0.55f
+    alpha = ghostAlpha ?: (0.4f + (baseAlpha - 0.4f) * entrance)
+}
+
 @Composable
-private fun ShelfCover(shelf: Shelf, item: Edition?, height: Dp, open: () -> Unit) {
+private fun ShelfCover(
+    shelf: Shelf,
+    item: Edition?,
+    height: Dp,
+    arcProvider: () -> Float,
+    interactive: Boolean = true,
+    open: () -> Unit = {},
+) {
     val music = shelf == Shelf.Music
     val width = if (music) height else height * 0.71f
     val shape = RoundedCornerShape(if (music) 6.dp else 10.dp)
@@ -472,9 +608,18 @@ private fun ShelfCover(shelf: Shelf, item: Edition?, height: Dp, open: () -> Uni
         Shelf.Music -> Color(0xFF607EAB)
         Shelf.Movies -> Color(0xFF394C69)
     }
-    Box(Modifier.size(width, height).clickable(onClick = open)) {
+    val coverHeightPx = with(LocalDensity.current) { height.toPx() }
+    val depthPx = coverHeightPx * 0.06f
+    val depth = height * 0.06f
+    val sideShape = RoundedCornerShape(if (shelf == Shelf.Books) 3.dp else 5.dp)
+    val baseModifier = Modifier.size(width, height)
+    val outerModifier = if (interactive) baseModifier.clickable(onClick = open) else baseModifier
+
+    Box(outerModifier) {
         if (music || shelf == Shelf.Movies) {
-            Canvas(Modifier.align(Alignment.CenterEnd).offset(x = width * 0.21f).size(width * 0.93f)) {
+            val discFactor = if (music) 0.93f else 0.80f
+            val discOffset = width * if (music) 0.21f else 0.14f
+            Canvas(Modifier.align(Alignment.CenterEnd).offset(x = discOffset).size(width * discFactor)) {
                 val r = size.minDimension / 2
                 drawCircle(Brush.sweepGradient(listOf(Color.Black, Color(0xFF54585E), Color.Black,
                     Color(0xFF09090A), Color(0xFF494C52), Color.Black)), r)
@@ -483,8 +628,50 @@ private fun ShelfCover(shelf: Shelf, item: Edition?, height: Dp, open: () -> Uni
                 drawCircle(PureBlack, r * 0.05f)
             }
         }
-        Box(Modifier.matchParentSize().offset(x = (-4).dp, y = 3.dp).clip(shape)
-            .background(if (shelf == Shelf.Books) Color(0xFFB8BEC9) else blue.copy(.78f)))
+
+        val sideBrush = when (shelf) {
+            Shelf.Books -> Brush.verticalGradient(listOf(Color(0xFFF5EDDD), Color(0xFFD8C9AC)))
+            Shelf.Music -> Brush.horizontalGradient(listOf(
+                Color.White.copy(alpha = 0.30f), Color(0xFF1A2C46).copy(alpha = 0.92f),
+                Color.White.copy(alpha = 0.17f)))
+            Shelf.Movies -> Brush.horizontalGradient(listOf(
+                Color(0xFFBBD8FA).copy(alpha = 0.42f), Color(0xFF314C74).copy(alpha = 0.9f),
+                Color(0xFFBBD8FA).copy(alpha = 0.22f)))
+        }
+        val sideBorder = when (shelf) {
+            Shelf.Books -> Color(0xFF8F826B).copy(alpha = 0.5f)
+            Shelf.Music -> Color.White.copy(alpha = 0.30f)
+            Shelf.Movies -> Color(0xFFBBD8FA).copy(alpha = 0.58f)
+        }
+        Box(
+            Modifier.align(Alignment.TopStart)
+                .offset(x = if (shelf == Shelf.Books) width * 0.03f else 0.dp)
+                .size(if (shelf == Shelf.Books) width * 0.94f else width, depth)
+                .graphicsLayer {
+                    translationY = if (arcProvider() >= 0f) coverHeightPx - depthPx * 0.28f else -depthPx * 0.72f
+                }
+                .clip(sideShape)
+                .background(sideBrush)
+                .border(0.8.dp, sideBorder, sideShape)
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                if (shelf == Shelf.Books) {
+                    val stroke = 1.dp.toPx().coerceAtLeast(1f)
+                    val lineColor = Color(0xFF97886F).copy(alpha = 0.6f)
+                    for (i in 1..4) {
+                        val y = size.height * i / 5f
+                        drawLine(lineColor, Offset(size.width * 0.05f, y), Offset(size.width * 0.95f, y), stroke)
+                    }
+                } else {
+                    val stroke = 0.8.dp.toPx().coerceAtLeast(1f)
+                    drawLine(Color.White.copy(alpha = 0.34f), Offset(size.width * 0.10f, 0f),
+                        Offset(size.width * 0.10f, size.height), stroke)
+                    drawLine(Color.White.copy(alpha = 0.16f), Offset(size.width * 0.92f, 0f),
+                        Offset(size.width * 0.92f, size.height), stroke)
+                }
+            }
+        }
+
         Box(Modifier.fillMaxSize().clip(shape)
             .background(Brush.linearGradient(listOf(blue, Color(0xFF10243F), Color(0xFF070D17))))
             .border(1.dp, Color.White.copy(alpha = 0.24f), shape)) {
@@ -496,23 +683,40 @@ private fun ShelfCover(shelf: Shelf, item: Edition?, height: Dp, open: () -> Uni
                 }
             }
             if (item == null) {
-                SfIcon(when (shelf) {
-                    Shelf.Books -> "book"
-                    Shelf.Music -> "music.note"
-                    Shelf.Movies -> "film"
-                }, null, tint = Color.White, size = width * 0.25f, modifier = Modifier.align(Alignment.Center))
+                SfIcon(shelf.symbol, null, tint = Color.White, size = width * 0.25f, modifier = Modifier.align(Alignment.Center))
             } else {
                 Text(item.title, Modifier.align(Alignment.CenterStart).padding(18.dp), color = Color.White,
                     fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 item.cover?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
-            if (!music) {
-                Box(Modifier.fillMaxHeight().width(width * 0.09f).background(
+            if (shelf == Shelf.Books) {
+                Box(Modifier.fillMaxHeight().width(width * 0.11f).background(
                     Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.58f),
-                        Color.White.copy(alpha = 0.17f), Color.Black.copy(alpha = 0.26f), Color.Transparent))))
+                        Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f), Color.Transparent))))
+                Box(Modifier.fillMaxHeight().width(1.dp).offset(x = width * 0.095f)
+                    .background(Color.White.copy(alpha = 0.22f)))
+            } else {
+                Box(Modifier.fillMaxHeight().width(width * 0.08f).background(
+                    Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.42f),
+                        Color.White.copy(alpha = 0.12f), Color.Transparent))))
             }
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(
                 listOf(Color.White.copy(alpha = 0.12f), Color.Transparent, Color.Black.copy(alpha = 0.12f)))))
+            if (music) {
+                Box(Modifier.fillMaxSize().clip(shape).border(2.dp,
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.64f), Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.44f), Color.White.copy(alpha = 0.12f))), shape))
+                Box(Modifier.fillMaxSize().padding(4.dp).clip(RoundedCornerShape(3.dp))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(3.dp)))
+            } else if (shelf == Shelf.Movies) {
+                Box(Modifier.fillMaxSize().clip(shape).border(1.5.dp,
+                    Brush.linearGradient(listOf(Color(0xFFD8EAFF).copy(alpha = 0.60f),
+                        Color(0xFF8BB9EF).copy(alpha = 0.26f), Color.White.copy(alpha = 0.44f))), shape))
+                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp)
+                    .background(Color(0xFFB8D8FF).copy(alpha = 0.16f)))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
+                    .background(Color(0xFFB8D8FF).copy(alpha = 0.14f)))
+            }
         }
     }
 }
